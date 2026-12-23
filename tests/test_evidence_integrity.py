@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from .history import current
+
 ROOT = Path(__file__).resolve().parent.parent
 MANIFESTS = sorted(ROOT.glob("examples/evidence/**/run-manifest.json"))
 REQUIRED = {"summary.md", "run-manifest.json", "iterations.json", "review-findings.json", "test-results.json",
@@ -31,7 +33,7 @@ def test_evidence_comes_from_a_clean_reachable_commit(manifest):
         pytest.fail("shallow clone: evidence provenance needs full history (fetch-depth: 0)")
     m = json.loads(manifest.read_text(encoding="utf-8"))
     run = m["system_factory"]["run"]
-    rev = run.get("source_revision")
+    rev = current(run.get("source_revision") or "")
     assert rev and re.fullmatch(r"[0-9a-f]{40}", rev), f"{manifest}: no source revision recorded"
     assert git("cat-file", "-e", f"{rev}^{{commit}}").returncode == 0, f"{manifest}: {rev[:10]} does not exist"
     assert git("merge-base", "--is-ancestor", rev, "HEAD").returncode == 0, \

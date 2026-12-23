@@ -29,7 +29,7 @@ Test names refer to files in `tests/`.
 
 ## D3. The coding agent is a labelled simulation: search-based program repair
 
-- **Problem:** No Claude API key is configured. A Claude Code subscription is a development assistant, not an
+- **Problem:** No Claude API key is configured. A subscription to a development tool is not an
   application runtime. Faking LLM output would make the demo dishonest.
 - **Solution:** A real, deterministic automated-program-repair loop. It localises the fault to the functions
   named in the issue's example (plus their callees), generates single-token mutations, and accepts a
