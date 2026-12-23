@@ -17,7 +17,11 @@ data-archive-*/
 *.bin
 .ollama/
 OllamaModels/
-models/
+*.basalt
+models/*
+!models/README.md
+!models/basalt_config.managed.json
+!models/system-factory.managed.json
 
 # Local scratch / benchmark output
 examples/reviewer-benchmark/*.json
@@ -25,8 +29,18 @@ examples/reviewer-benchmark/*.json
 *.zip
 data-real-demo/
 
+# Local tool settings
+CLAUDE.md
+.claude/
+
 # Private planning brief (kept locally, never published)
 SYSTEM_FACTORY_HANDOFF.md
 
 # Coverage data
 .coverage
+
+# Dashboard dependencies and build output (rebuild with npm run build in dashboard/)
+dashboard/node_modules/
+dashboard/dist/
+dashboard/test-results/
+dashboard/playwright-report/

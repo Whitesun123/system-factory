@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "mode": "real",
+  "profile": "balanced",
+  "providers": [
+    {"id": "ollama", "kind": "ollama", "locality": "local", "origin": "http://127.0.0.1:11434"},
+    {"id": "basalt", "kind": "basalt", "locality": "local", "origin": "http://127.0.0.1:8080", "api_prefix": "/v1"}
+  ],
+  "data": {"source_to": ["ollama"]},
+  "assignments": [
+    {"role": "coder",
+     "primary": {"provider_id": "ollama", "model_id": "REPLACE-coder-model", "context_limit": 32768, "max_output_tokens": 4096}},
+    {"role": "reviewer_a",
+     "primary": {"provider_id": "ollama", "model_id": "REPLACE-reviewer-model", "context_limit": 32768, "max_output_tokens": 4096}},
+    {"role": "reviewer_b",
+     "primary": {"provider_id": "ollama", "model_id": "REPLACE-reviewer-model", "context_limit": 32768, "max_output_tokens": 4096}}
+  ],
+  "limits": {"max_tokens": 600000, "max_cost_microusd": 0}
+}

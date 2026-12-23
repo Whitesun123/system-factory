@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "engine": {
+    "vram-reserve-mib": 1024,
+    "max-context": 65536,
+    "gpu": "0"
+  },
+  "models": [
+    {
+      "alias": "inkling-coder",
+      "model": "Inkling-2-Mini-NVFP4-MX8.basalt",
+      "kv": "int8",
+      "reasoning-effort": "low"
+    },
+    {
+      "alias": "gemma-26b-reviewer",
+      "model": "Gemma-4-26B-A4B-it-NVFP4-F8.basalt",
+      "kv": "fp8",
+      "reasoning-effort": "none"
+    },
+    {
+      "alias": "gemma-12b-reviewer",
+      "model": "Gemma-4-12B-it-F8.basalt",
+      "kv": "fp8",
+      "reasoning-effort": "none",
+      "max-context": 32768,
+      "vram-reserve-mib": 512
+    }
+  ],
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8080,
+    "lazy": true
+  }
+}

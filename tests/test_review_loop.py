@@ -159,7 +159,9 @@ def test_command_adapter_runs_external_reviewer(tmp_path):
                       " 'findings': [], 'input_tokens': 5, 'output_tokens': 1, 'cost_usd': 0.001}))\n")
     env = {"SF_REVIEWER_CMD_LOCAL": f'"{sys.executable}" "{script}"', "SF_REVIEWER_CMD_LOCAL_PROVIDER": "local"}
     r = reviewers.CommandReviewer("local", env=env)
-    assert r.available()[0] and r.simulated  # assumed simulated unless explicitly declared real
+    # an operator's command is a real external reviewer unless explicitly declared a test double (M2 review)
+    assert r.available()[0] and not r.simulated
+    assert reviewers.CommandReviewer("local", env={**env, "SF_REVIEWER_CMD_LOCAL_SIMULATED": "1"}).simulated
     out = r.review({"iteration": 3}, None)
     assert out["summary"] == "saw iteration 3" and out["cost_usd"] == 0.001
 

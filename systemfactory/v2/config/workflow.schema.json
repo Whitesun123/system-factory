@@ -1,0 +1,663 @@
+{
+  "$defs": {
+    "Alternative": {
+      "additionalProperties": false,
+      "description": "Another target after a provider failure.",
+      "properties": {
+        "reasons": {
+          "items": {
+            "enum": [
+              "unavailable",
+              "model_missing",
+              "rate_limited"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Reasons",
+          "type": "array"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        }
+      },
+      "required": [
+        "target",
+        "reasons"
+      ],
+      "title": "Alternative",
+      "type": "object"
+    },
+    "Assignment": {
+      "additionalProperties": false,
+      "properties": {
+        "alternatives": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Alternative"
+          },
+          "title": "Alternatives",
+          "type": "array"
+        },
+        "escalation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Escalation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "primary": {
+          "$ref": "#/$defs/Target"
+        },
+        "role": {
+          "enum": [
+            "router",
+            "planner",
+            "coder",
+            "reviewer_a",
+            "reviewer_b",
+            "qa"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "shortlist": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Target"
+          },
+          "title": "Shortlist",
+          "type": "array"
+        }
+      },
+      "required": [
+        "role",
+        "primary"
+      ],
+      "title": "Assignment",
+      "type": "object"
+    },
+    "DataPolicy": {
+      "additionalProperties": false,
+      "description": "Which providers may receive issue text, source code, diffs and test output. Empty means none.",
+      "properties": {
+        "allow_private_network": {
+          "default": false,
+          "title": "Allow Private Network",
+          "type": "boolean"
+        },
+        "source_to": {
+          "default": [],
+          "items": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Source To",
+          "type": "array"
+        }
+      },
+      "title": "DataPolicy",
+      "type": "object"
+    },
+    "Escalation": {
+      "additionalProperties": false,
+      "description": "Larger targets after a signal of the task itself. Absent means off (D21).",
+      "properties": {
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/Target"
+          },
+          "minItems": 1,
+          "title": "Targets",
+          "type": "array"
+        },
+        "triggers": {
+          "items": {
+            "enum": [
+              "stalled",
+              "invalid_output",
+              "high_complexity"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Triggers",
+          "type": "array"
+        }
+      },
+      "required": [
+        "targets",
+        "triggers"
+      ],
+      "title": "Escalation",
+      "type": "object"
+    },
+    "Footprint": {
+      "additionalProperties": false,
+      "description": "Measured memory of one loaded target. `source` names the measurement; a guess does not belong here.",
+      "properties": {
+        "kv_cache_mib": {
+          "exclusiveMinimum": 0,
+          "title": "Kv Cache Mib",
+          "type": "integer"
+        },
+        "runtime_overhead_mib": {
+          "minimum": 0,
+          "title": "Runtime Overhead Mib",
+          "type": "integer"
+        },
+        "source": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "weights_mib": {
+          "exclusiveMinimum": 0,
+          "title": "Weights Mib",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "weights_mib",
+        "kv_cache_mib",
+        "runtime_overhead_mib",
+        "source"
+      ],
+      "title": "Footprint",
+      "type": "object"
+    },
+    "Limits": {
+      "additionalProperties": false,
+      "properties": {
+        "loop_seconds": {
+          "default": 600,
+          "exclusiveMinimum": 0,
+          "title": "Loop Seconds",
+          "type": "integer"
+        },
+        "max_candidates": {
+          "default": 400,
+          "exclusiveMinimum": 0,
+          "title": "Max Candidates",
+          "type": "integer"
+        },
+        "max_coder_turns": {
+          "default": 6,
+          "exclusiveMinimum": 0,
+          "title": "Max Coder Turns",
+          "type": "integer"
+        },
+        "max_cost_microusd": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Max Cost Microusd",
+          "type": "integer"
+        },
+        "max_iterations": {
+          "default": 4,
+          "exclusiveMinimum": 0,
+          "title": "Max Iterations",
+          "type": "integer"
+        },
+        "max_test_runs": {
+          "default": 800,
+          "exclusiveMinimum": 0,
+          "title": "Max Test Runs",
+          "type": "integer"
+        },
+        "max_tokens": {
+          "default": 600000,
+          "exclusiveMinimum": 0,
+          "title": "Max Tokens",
+          "type": "integer"
+        },
+        "stall_window": {
+          "default": 2,
+          "exclusiveMinimum": 0,
+          "title": "Stall Window",
+          "type": "integer"
+        },
+        "wall_seconds": {
+          "default": 900,
+          "exclusiveMinimum": 0,
+          "title": "Wall Seconds",
+          "type": "integer"
+        }
+      },
+      "title": "Limits",
+      "type": "object"
+    },
+    "Measurement": {
+      "additionalProperties": false,
+      "description": "Results of one target on tasks of one complexity. `suite` names a versioned task set; a guess does not belong\nhere, and figures are only compared within one suite.",
+      "properties": {
+        "cases": {
+          "exclusiveMinimum": 0,
+          "title": "Cases",
+          "type": "integer"
+        },
+        "complexity": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Complexity",
+          "type": "string"
+        },
+        "correct": {
+          "minimum": 0,
+          "title": "Correct",
+          "type": "integer"
+        },
+        "false_approvals": {
+          "minimum": 0,
+          "title": "False Approvals",
+          "type": "integer"
+        },
+        "median_seconds": {
+          "exclusiveMinimum": 0,
+          "title": "Median Seconds",
+          "type": "number"
+        },
+        "suite": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Suite",
+          "type": "string"
+        }
+      },
+      "required": [
+        "suite",
+        "complexity",
+        "cases",
+        "correct",
+        "false_approvals",
+        "median_seconds"
+      ],
+      "title": "Measurement",
+      "type": "object"
+    },
+    "Provider": {
+      "additionalProperties": false,
+      "properties": {
+        "api_prefix": {
+          "default": "",
+          "pattern": "^(/[A-Za-z0-9_-]+)*$",
+          "title": "Api Prefix",
+          "type": "string"
+        },
+        "credential_env": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Z_][A-Z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Credential Env"
+        },
+        "id": {
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "ollama",
+            "basalt",
+            "openai_compatible",
+            "cloud"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "load_timeout_seconds": {
+          "default": 600,
+          "exclusiveMinimum": 0,
+          "title": "Load Timeout Seconds",
+          "type": "integer"
+        },
+        "locality": {
+          "enum": [
+            "local",
+            "cloud"
+          ],
+          "title": "Locality",
+          "type": "string"
+        },
+        "manage_models": {
+          "default": false,
+          "title": "Manage Models",
+          "type": "boolean"
+        },
+        "origin": {
+          "pattern": "^https?://([a-zA-Z0-9.-]+|\\[[a-fA-F0-9:]+\\])(:[0-9]{1,5})?$",
+          "title": "Origin",
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "default": 300,
+          "exclusiveMinimum": 0,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        },
+        "unload_idle_seconds": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unload Idle Seconds"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "locality",
+        "origin"
+      ],
+      "title": "Provider",
+      "type": "object"
+    },
+    "Resources": {
+      "additionalProperties": false,
+      "properties": {
+        "device_slots": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "title": "Device Slots",
+          "type": "integer"
+        },
+        "max_snapshot_age_seconds": {
+          "default": 10,
+          "exclusiveMinimum": 0,
+          "title": "Max Snapshot Age Seconds",
+          "type": "integer"
+        },
+        "min_available_ram_mib": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Available Ram Mib"
+        },
+        "min_free_vram_mib": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Free Vram Mib"
+        }
+      },
+      "title": "Resources",
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "description": "One model as it is to be served. Limits belong here: two targets of one role rarely share them (D20).",
+      "properties": {
+        "context_limit": {
+          "exclusiveMinimum": 0,
+          "title": "Context Limit",
+          "type": "integer"
+        },
+        "digest": {
+          "anyOf": [
+            {
+              "pattern": "^(sha256:)?[0-9a-fA-F]{12,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Digest"
+        },
+        "footprint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Footprint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "json_schema": {
+          "default": "unknown",
+          "enum": [
+            "supported",
+            "unsupported",
+            "unknown"
+          ],
+          "title": "Json Schema",
+          "type": "string"
+        },
+        "keep_alive": {
+          "anyOf": [
+            {
+              "pattern": "^(-1|[0-9]+(ms|s|m|h)?)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Keep Alive"
+        },
+        "load_ram_mib": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Load Ram Mib"
+        },
+        "load_seconds": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Load Seconds"
+        },
+        "max_output_tokens": {
+          "exclusiveMinimum": 0,
+          "title": "Max Output Tokens",
+          "type": "integer"
+        },
+        "measurements": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Measurement"
+          },
+          "title": "Measurements",
+          "type": "array"
+        },
+        "min_bytes_per_token": {
+          "default": 1.0,
+          "maximum": 8.0,
+          "minimum": 1.0,
+          "title": "Min Bytes Per Token",
+          "type": "number"
+        },
+        "model_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^\\S+$",
+          "title": "Model Id",
+          "type": "string"
+        },
+        "provider_id": {
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$",
+          "title": "Provider Id",
+          "type": "string"
+        },
+        "quantization": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quantization"
+        },
+        "suits": {
+          "default": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "items": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Suits",
+          "type": "array"
+        },
+        "variant": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variant"
+        }
+      },
+      "required": [
+        "provider_id",
+        "model_id",
+        "context_limit",
+        "max_output_tokens"
+      ],
+      "title": "Target",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "allow_cloud": {
+      "default": false,
+      "title": "Allow Cloud",
+      "type": "boolean"
+    },
+    "allow_paid": {
+      "default": false,
+      "title": "Allow Paid",
+      "type": "boolean"
+    },
+    "assignments": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Assignment"
+      },
+      "title": "Assignments",
+      "type": "array"
+    },
+    "data": {
+      "$ref": "#/$defs/DataPolicy"
+    },
+    "execution": {
+      "const": "docker",
+      "default": "docker",
+      "title": "Execution",
+      "type": "string"
+    },
+    "limits": {
+      "$ref": "#/$defs/Limits"
+    },
+    "mode": {
+      "enum": [
+        "simulated",
+        "real"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "profile": {
+      "default": "balanced",
+      "enum": [
+        "economy",
+        "balanced",
+        "quality"
+      ],
+      "title": "Profile",
+      "type": "string"
+    },
+    "providers": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Provider"
+      },
+      "title": "Providers",
+      "type": "array"
+    },
+    "resources": {
+      "$ref": "#/$defs/Resources"
+    },
+    "schema_version": {
+      "const": 2,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "mode"
+  ],
+  "title": "WorkflowConfig",
+  "type": "object"
+}

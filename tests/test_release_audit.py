@@ -5,7 +5,7 @@ from systemfactory import coders
 from systemfactory.llm import InvalidModelOutput, parse_json
 from systemfactory.statemachine import WF
 
-from .conftest import run_all, submit_sample
+from .conftest import needs_docker, run_all, submit_sample
 from .test_security_regressions import ScriptedModel
 
 
@@ -15,6 +15,7 @@ def test_json_that_is_not_an_object_is_invalid_model_output(reply):
         parse_json(reply)
 
 
+@needs_docker
 def test_malformed_coder_actions_are_feedback_not_a_crash(orch, monkeypatch):
     # Before the fix, a reply that was valid JSON of the wrong shape raised AttributeError/TypeError inside the
     # coding step and failed the whole workflow permanently.
@@ -29,8 +30,8 @@ def test_malformed_coder_actions_are_feedback_not_a_crash(orch, monkeypatch):
     ])
     monkeypatch.setattr(coders, "OllamaClient", lambda base_url=None, timeout=None: model)
     wf_id = submit_sample(orch, "shipping", runtime="ollama",
-                          options={"reviewers": ["simulated-spec", "simulated-diff"], "allow_simulated_reviewers": True,
-                                   "execution": "local", "require_isolation": False})  # scripted test double
+                          options={"reviewers": ["simulated-spec", "simulated-diff"]})
+    # M1.6: a model role (here a scripted double behind the Ollama coder) always executes in the container.
     run_all(orch)
     wf = orch.store.get_workflow(wf_id)
     assert wf["state"] == WF.AWAITING_APPROVAL and wf["data"]["quality_gate"]["status"] == "SUCCESS"

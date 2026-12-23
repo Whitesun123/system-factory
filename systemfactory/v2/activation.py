@@ -1,0 +1,99 @@
+"""Turn a validated v2 configuration into the options and budget of one workflow. Contacts nothing.
+
+Only what this release implements can be activated. A setting that would change where data goes, what is spent or what
+a server does is refused when it is not implemented; a routing preference that is merely not acted on yet is listed as
+inactive on the workflow, so nobody mistakes a configured fallback for a working one."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from ..llm import CLOUD_MODEL, cloud_model
+from .config.load import ConfigError, credential, from_snapshot, snapshot
+from .config.schema import WorkflowConfig
+
+RUNTIME = "v2"
+CODER = "model"
+REVIEWERS: Mapping[str, str] = {"reviewer-a": "reviewer_a", "reviewer-b": "reviewer_b"}
+ACTIVE_ROLES = ("coder", "reviewer_a", "reviewer_b")
+# options a caller may still add to a configured workflow: labelled demos and ablations, never a target or a backend
+CALLER_OPTIONS = frozenset({"coder_feedback", "faults", "throttle_ms"})
+
+
+@dataclass(frozen=True)
+class Activation:
+    runtime: str
+    defaults: dict[str, Any]
+    budget: dict[str, Any]
+    inactive: tuple[str, ...]
+
+
+def activate(config: WorkflowConfig, environ: Mapping[str, str]) -> Activation:
+    record = snapshot(config)
+    budget = _budget(config)
+    if config.mode == "simulated":
+        return Activation("simulated", {"runtime": "simulated", "v2": record}, budget, ())
+    _refuse_unimplemented(config)
+    for provider in config.providers:
+        credential(provider, environ)  # a missing secret is found now, not after the first step
+    models = {a.role: a.primary.model_id for a in config.assignments if a.role in ACTIVE_ROLES}
+    return Activation(RUNTIME, {
+        "runtime": RUNTIME, "coder": CODER, "reviewers": list(REVIEWERS), "allow_simulated_reviewers": False,
+        "execution": "docker", "require_isolation": True, "models": models,
+        "coder_max_turns": config.limits.max_coder_turns, "v2": record}, budget, _inactive(config))
+
+
+STEP_ROLES: Mapping[str, tuple[str, ...]] = {"coding": ("coder",), "review": ("reviewer_a", "reviewer_b")}
+
+
+def load_allowance(options: Mapping[str, Any], step: str) -> int:
+    """Seconds a step gets beside its own limit because System Factory may have to load the model of each of its roles.
+    The workflow's own time limits are not extended."""
+    if step not in STEP_ROLES or options.get("v2") is None:
+        return 0
+    try:
+        config = from_snapshot(options["v2"])
+    except ConfigError:
+        return 0  # the step itself reports a damaged record
+    managed = {p.id: p.load_timeout_seconds for p in config.providers if p.manage_models}
+    return sum(max(managed.get(t.provider_id, 0) for t in (a.primary, *a.shortlist, *(x.target for x in a.alternatives)))
+               for a in config.assignments if a.role in STEP_ROLES[step])
+
+
+def _refuse_unimplemented(config: WorkflowConfig) -> None:
+    problems = []
+    for p in config.providers:
+        if p.kind == "cloud" or p.locality == "cloud":
+            problems.append(f"provider {p.id}: no cloud adapter is verified for v2")
+        if p.manage_models and p.kind != "basalt":
+            problems.append(f"provider {p.id}: model lifecycle control exists for Basalt only (manage_models)")
+    if config.allow_cloud or config.allow_paid:
+        problems.append("allow_cloud and allow_paid have no adapter to apply to")
+    if config.resources.device_slots != 1:
+        problems.append("device_slots: only one generation at a time is supported")
+    ollama = {p.id for p in config.providers if p.kind == "ollama"}
+    for name in sorted({t.model_id for a in config.assignments for t in a.targets
+                        if t.provider_id in ollama and cloud_model(t.model_id)}):
+        problems.append(f"model {name} {CLOUD_MODEL}")
+    if problems:
+        raise ConfigError("this configuration cannot be activated: " + "; ".join(problems))
+
+
+def _inactive(config: WorkflowConfig) -> tuple[str, ...]:
+    out = []
+    for a in config.assignments:
+        if a.role not in ACTIVE_ROLES:
+            out.append(f"inactive:{a.role}-model")  # this role is deterministic today
+            continue
+        if a.escalation:
+            out.append(f"inactive:{a.role}-escalation")
+    return tuple(out)
+
+
+def _budget(config: WorkflowConfig) -> dict[str, Any]:
+    n = config.limits
+    return {"max_wall_seconds": n.wall_seconds, "max_loop_seconds": n.loop_seconds,
+            "max_iterations": n.max_iterations, "max_candidate_evals": n.max_candidates,
+            "max_test_runs": n.max_test_runs, "max_llm_tokens": n.max_tokens,
+            "max_cost_usd": n.max_cost_microusd / 1_000_000, "stall_window": n.stall_window}

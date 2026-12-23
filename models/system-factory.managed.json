@@ -1,0 +1,76 @@
+{
+  "schema_version": 2,
+  "mode": "real",
+  "providers": [
+    {
+      "id": "basalt",
+      "kind": "basalt",
+      "locality": "local",
+      "origin": "http://127.0.0.1:8080",
+      "api_prefix": "/v1",
+      "manage_models": true,
+      "load_timeout_seconds": 600,
+      "unload_idle_seconds": 600,
+      "timeout_seconds": 600
+    }
+  ],
+  "data": {
+    "source_to": [
+      "basalt"
+    ]
+  },
+  "assignments": [
+    {
+      "role": "coder",
+      "primary": {
+        "provider_id": "basalt",
+        "model_id": "inkling-coder",
+        "context_limit": 65536,
+        "max_output_tokens": 8192,
+        "min_bytes_per_token": 2.0,
+        "load_ram_mib": 10500,
+        "load_seconds": 13.8
+      }
+    },
+    {
+      "role": "reviewer_a",
+      "primary": {
+        "provider_id": "basalt",
+        "model_id": "gemma-26b-reviewer",
+        "context_limit": 65536,
+        "max_output_tokens": 8192,
+        "min_bytes_per_token": 2.0,
+        "load_ram_mib": 7650,
+        "load_seconds": 7.9
+      }
+    },
+    {
+      "role": "reviewer_b",
+      "primary": {
+        "provider_id": "basalt",
+        "model_id": "gemma-12b-reviewer",
+        "context_limit": 32768,
+        "max_output_tokens": 4096,
+        "min_bytes_per_token": 2.0,
+        "load_ram_mib": 4050,
+        "load_seconds": 5.6,
+        "footprint": {
+          "weights_mib": 11776,
+          "kv_cache_mib": 401,
+          "runtime_overhead_mib": 1293,
+          "source": "first real session, 2026-12-23, 32768 tokens fp8"
+        }
+      }
+    }
+  ],
+  "limits": {
+    "max_tokens": 600000,
+    "max_cost_microusd": 0,
+    "wall_seconds": 5400,
+    "loop_seconds": 4800
+  },
+  "resources": {
+    "min_free_vram_mib": 10000,
+    "min_available_ram_mib": 8000
+  }
+}

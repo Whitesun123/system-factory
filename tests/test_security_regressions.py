@@ -11,7 +11,7 @@ from systemfactory.api import create_app
 from systemfactory.llm import ChatResult
 from systemfactory.statemachine import WF, IllegalTransition
 
-from .conftest import run_all, submit_sample
+from .conftest import needs_docker, run_all, submit_sample
 
 INV = reviewers.function_inventory({"shopcart/checkout.py": "def shipping_banner(x):\n    return x\n"})
 
@@ -110,14 +110,15 @@ class ScriptedModel:
     def __init__(self, replies):
         self.replies, self.seen = list(replies), []
 
-    def model_info(self, model):
+    def model_info(self, model, timeout=None):
         return {"digest": None, "details": {}}
 
-    def chat(self, model, messages, schema=None, options=None, timeout=None):
+    def chat(self, model, messages, schema=None, options=None, timeout=None, should_stop=None):
         self.seen.append(messages[-1]["content"])
         return ChatResult(json.dumps(self.replies.pop(0)), model, 0, 0, 0.0, 0.0, 0.0)
 
 
+@needs_docker
 def test_case_c_llm_coder_cannot_edit_tests_or_escape_scope(orch, monkeypatch):
     model = ScriptedModel([
         {"action": "read_file", "path": "../../outside.txt"},
@@ -129,8 +130,8 @@ def test_case_c_llm_coder_cannot_edit_tests_or_escape_scope(orch, monkeypatch):
     ])
     monkeypatch.setattr(coders, "OllamaClient", lambda base_url=None, timeout=None: model)
     wf_id = submit_sample(orch, "shipping", runtime="ollama",
-                          options={"reviewers": ["simulated-spec", "simulated-diff"], "allow_simulated_reviewers": True,
-                                   "execution": "local", "require_isolation": False})  # scripted test double
+                          options={"reviewers": ["simulated-spec", "simulated-diff"]})
+    # M1.6: a model role (here a scripted double behind the Ollama coder) always executes in the container.
     run_all(orch)
     wf = orch.store.get_workflow(wf_id)
     assert wf["state"] == WF.AWAITING_APPROVAL and wf["data"]["quality_gate"]["status"] == "SUCCESS"

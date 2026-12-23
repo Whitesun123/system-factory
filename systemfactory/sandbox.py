@@ -156,14 +156,25 @@ class GitError(Exception):
     pass
 
 
+def _no_external_programs(args: tuple[str, ...]) -> tuple[str, ...]:
+    """Diff-producing commands must not start configured external diff or textconv programs."""
+    if args and args[0] in ("diff", "log", "show"):
+        return (args[0], "--no-ext-diff", "--no-textconv", *args[1:])
+    return args
+
+
 class Git:
     def __init__(self, gitconfig: Path, timeout: float = 60):
         self.env = scrubbed_env(gitconfig=gitconfig)
         self.timeout = timeout
+        # The target repository's own .git/config and hooks are untrusted: never let them run host programs.
+        # A hooks path System Factory never creates disables every hook; fsmonitor would spawn a configured command.
+        self.no_hooks = str(Path(gitconfig).with_name("git-hooks-disabled"))
 
     def run(self, cwd: Path | str, *args: str, check: bool = True, extra_env: dict | None = None) -> CommandResult:
         argv = ["git", "-c", "core.autocrlf=false", "-c", f"user.name={AGENT_NAME}",
-                "-c", f"user.email={AGENT_EMAIL}", "-c", "commit.gpgsign=false", *args]
+                "-c", f"user.email={AGENT_EMAIL}", "-c", "commit.gpgsign=false",
+                "-c", f"core.hooksPath={self.no_hooks}", "-c", "core.fsmonitor=false", *_no_external_programs(args)]
         res = run_command(argv, cwd, timeout=self.timeout, env={**self.env, **(extra_env or {})})
         if check and not res.ok:
             raise GitError(f"git {' '.join(args)} failed ({res.exit_code}): {res.output.strip()[-800:]}")

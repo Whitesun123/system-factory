@@ -13,7 +13,7 @@ from systemfactory.evidence import Sanitizer, export
 from systemfactory.llm import OllamaClient, ProviderUnavailable, Recorder, parse_json, redact
 from systemfactory.statemachine import WF
 
-from .conftest import run_all, submit_sample
+from .conftest import needs_docker, run_all, submit_sample
 
 DEAD = "http://127.0.0.1:9"  # nothing listens here
 
@@ -37,10 +37,11 @@ def test_recorder_persists_failed_calls(orch):
     assert call["status"] == "unavailable" and call["execution"] == "real-local" and call["input_tokens"] is None
 
 
+@needs_docker
 def test_real_runtime_with_unavailable_provider_fails_honestly(orch):
     """Scenario D offline: runtime=ollama but the server is down -> retries, then FAILED with the real error."""
-    wf_id = submit_sample(orch, "bulk", runtime="ollama",  # trusted demo repo, no model output executes
-                          options={"ollama_url": DEAD, "execution": "local", "require_isolation": False})
+    wf_id = submit_sample(orch, "bulk", runtime="ollama",  # M1.6: model roles always run in the container
+                          options={"ollama_url": DEAD})
     run_all(orch)
     wf = orch.store.get_workflow(wf_id)
     assert wf["state"] == WF.FAILED and "not reachable" in wf["error"]

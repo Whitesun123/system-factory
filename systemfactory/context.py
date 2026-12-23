@@ -8,8 +8,12 @@ from pathlib import Path
 
 from .config import Settings
 from .execution import ExecutionBackend, IsolationUnavailable, resolve_backend
+from .ledger import overruns
+from .redaction import redact
 from .sandbox import Cancelled, CommandResult, Git, StepTimeout, Workspace
 from .store import Store
+from .v2.control.policy import REAL_CODERS, REVIEWER_MODEL_KEY
+from .v2.resources.model_activity import ModelActivity
 
 
 class TransientError(Exception):
@@ -24,6 +28,69 @@ class BlockedError(Exception):
     """Needs human input before it can continue (e.g. cannot reproduce, unsupported work type)."""
 
 
+def executes_untrusted(opts: dict) -> bool:
+    """Whether a workflow's stored options mean it executes untrusted code. Defence in depth behind the submit-time
+    policy: a later edit of the record must not weaken isolation. Both the stored policy and the options the roles
+    actually dispatch from are consulted, and either one marking a real model role or untrusted input is enough."""
+    from .reviewers import execution_of  # local import: reviewers depends on modules that import this one
+    names = [str(n) for n in (opts.get("reviewers") or [])]
+    dispatched = (opts.get("coder") in MODEL_CODERS or opts.get("runtime") in ("ollama", "v2")
+                  or any(execution_of(n) != "simulated" for n in names))  # unknown names count as real
+    policy = opts.get("policy")
+    if policy is None:  # rows stored before M1: nothing proves the input is a trusted fixture (review H8)
+        return True
+    roles = [policy.get("coder") or {}, *(policy.get("reviewers") or [])]
+    recorded = policy.get("trust") != "trusted-fixture" or any(r.get("execution") != "simulated" for r in roles)
+    return dispatched or recorded
+
+
+MODEL_CODERS = frozenset(REAL_CODERS)
+LEGACY_SIMULATED_PANEL = ("simulated-spec", "simulated-diff")  # the v1 engine's own panel
+
+
+@dataclass(frozen=True)
+class RoleSnapshot:
+    """The roles a workflow was admitted with. Resolved from its stored record only, never from the host's current
+    settings, so a resumed workflow runs the panel its isolation was checked for (review H8)."""
+    coder: str
+    coder_model: str | None
+    reviewers: tuple[str, ...]
+    reviewer_models: tuple[tuple[str, str], ...] = ()  # option key (reviewer_a/b) -> the model admitted
+
+    def options(self, options: dict) -> dict:
+        """The workflow's options with the admitted reviewer models made explicit for adapter construction."""
+        return {**options, "models": {**(options.get("models") or {}), **dict(self.reviewer_models)}}
+
+
+def role_snapshot(wf: dict) -> RoleSnapshot:
+    opts = wf["options"]
+    policy = opts.get("policy") or {}
+    coder_rec = policy.get("coder") or {}
+    coder = opts.get("coder") or coder_rec.get("adapter") or "simulated-repair"
+    coder_model = (opts.get("models") or {}).get("coder") or coder_rec.get("model")
+    if coder in MODEL_CODERS and not coder_model:
+        raise BlockedError("this workflow was stored without its coder model; it is not resumed with the host's "
+                           "current model. Re-submit it, or record the model explicitly.")
+    names = [str(n) for n in (opts.get("reviewers") or [])] or \
+        [str(r["adapter"]) for r in (policy.get("reviewers") or []) if r.get("adapter")]
+    if not names:
+        if opts.get("runtime", "simulated") != "simulated" or coder in MODEL_CODERS:
+            raise BlockedError("this workflow was stored without its reviewer assignment; it is not resumed with the "
+                               "host's current reviewers. Re-submit it, or record the panel explicitly.")
+        names = list(LEGACY_SIMULATED_PANEL)  # a v1 simulated row: its own original engine
+    recorded = {str(r.get("adapter")): r.get("model") for r in (policy.get("reviewers") or [])}
+    pinned = []
+    for name, key in REVIEWER_MODEL_KEY.items():
+        if name not in names:
+            continue
+        model = (opts.get("models") or {}).get(key) or recorded.get(name)
+        if not model:  # like the coder: never resumed with whatever the host is configured with today
+            raise BlockedError(f"this workflow was stored without the model of reviewer {name}; it is not resumed "
+                               "with the host's current model. Re-submit it, or record the model explicitly.")
+        pinned.append((key, str(model)))
+    return RoleSnapshot(coder, coder_model, tuple(names), tuple(pinned))
+
+
 @dataclass
 class StepContext:
     settings: Settings
@@ -34,8 +101,27 @@ class StepContext:
     role: str
     attempt: int
     deadline: float
+    attempt_id: int | None = None  # the attempts row this context belongs to
+    models: ModelActivity | None = None  # where this process shows what it observes of its models
     _last_heartbeat: float = field(default=0.0)
     _backend: ExecutionBackend | None = field(default=None)
+    # results the step decides, committed atomically with its outcome by the orchestrator (review C2)
+    deferred_data: dict = field(default_factory=dict)
+    deferred_workflow: dict = field(default_factory=dict)
+    deferred_iteration: tuple[int, str | None, dict] | None = field(default=None)
+
+    def defer_data(self, key: str, value: object) -> None:
+        self.deferred_data[key] = value
+
+    def defer_workflow(self, **fields: object) -> None:
+        self.deferred_workflow.update(fields)
+
+    def defer_iteration(self, n: int, status: str | None = None, **fields: object) -> None:
+        """Iteration results (fields, and a closing status) the step commits with its own outcome."""
+        if self.deferred_iteration is not None and self.deferred_iteration[0] == n:
+            _, old_status, old_fields = self.deferred_iteration
+            status, fields = status or old_status, {**old_fields, **fields}
+        self.deferred_iteration = (n, status, dict(fields))
 
     # ---- state
     @property
@@ -71,16 +157,35 @@ class StepContext:
         if now > self.deadline:
             raise StepTimeout(f"step '{self.step}' exceeded its deadline")
 
+    def call_deadline(self) -> float:
+        """The earliest of the step, workflow wall-clock and implementation-loop deadlines (review H4)."""
+        wf = self.wf
+        budget = wf["budget"]
+        deadlines = [self.deadline]
+        if budget.get("max_wall_seconds") and wf.get("started_at"):
+            deadlines.append(wf["started_at"] + budget["max_wall_seconds"])
+        if budget.get("max_loop_seconds"):
+            its = self.store.get_iterations(self.wf_id)
+            if its and its[0].get("started_at"):
+                deadlines.append(its[0]["started_at"] + budget["max_loop_seconds"])
+        return min(deadlines)
+
+    def recorder(self, iteration: int | None, role: str):
+        """A model-call recorder bound to this attempt's deadlines, cancellation and lease (M2.3)."""
+        from .llm import Recorder
+        return Recorder(self.store, self.wf_id, iteration, self.step, role, attempt=self.attempt,
+                        deadline=self.call_deadline(), should_stop=self.check_stop, attempt_row=self.attempt_id,
+                        models=self.models)
+
     def charge(self, **deltas: float) -> None:
         usage = self.store.add_usage(self.wf_id, **deltas)
         budget = self.wf["budget"]
         for key, limit_key in (("candidate_evals", "max_candidate_evals"), ("test_runs", "max_test_runs")):
             if limit_key in budget and usage.get(key, 0) > budget[limit_key]:
                 raise PermanentError(f"budget exhausted: {key}={usage[key]} > {budget[limit_key]}")
-        for key, limit_key in (("llm_tokens", "max_llm_tokens"), ("cost_usd", "max_cost_usd")):
-            if limit_key in budget and usage.get(key, 0) > budget[limit_key]:
-                raise BlockedError(f"LLM budget exhausted: {key}={usage[key]} > {budget[limit_key]}; "
-                                   "escalating to a human instead of spending more")
+        exceeded = overruns(self.store, self.wf_id, budget)
+        if exceeded:
+            raise BlockedError("LLM budget exhausted: " + ", ".join(exceeded))
 
     # ---- implementation loop
     def iteration(self) -> dict:
@@ -110,8 +215,15 @@ class StepContext:
         if self._backend is None:
             opts = self.wf["options"]
             name = opts.get("execution") or self.settings.execution
+            recorded = opts.get("require_isolation")
+            # a v1 row never recorded the flag: on the container backend its untrusted input is run with isolation
+            # required (fail closed, D36). A row that recorded False explicitly stays blocked (D24).
+            require = bool(recorded) if recorded is not None else (executes_untrusted(opts) and name == "docker")
+            if executes_untrusted(opts) and (name != "docker" or not require):
+                raise BlockedError(f"this workflow executes untrusted inputs but execution is '{name}' "
+                                   f"(isolation required: {require}). Nothing was executed.")
             try:
-                self._backend = resolve_backend(name, bool(opts.get("require_isolation", False)))
+                self._backend = resolve_backend(name, require)
             except IsolationUnavailable as e:
                 raise BlockedError(f"{e}. Nothing was executed; start Docker / build the sandbox image, or "
                                    "explicitly choose the local backend for trusted code.") from e
@@ -127,22 +239,30 @@ class StepContext:
 
     def run_pytest(self, *paths: str, purpose: str | None = None) -> CommandResult:
         """Run pytest and persist the run (command, commit, exit code, pass/fail counts) as test evidence."""
+        image = self.backend.image_ref()  # identity of the environment as it is when the run starts
         res = self.run_python("-m", "pytest", "-q", "-p", "no:cacheprovider", *paths)
         counts = pytest_counts(res.output)
+        self.receipt(res, purpose=purpose or ("suite" if not paths else " ".join(paths)),
+                     command="python -m pytest -q -p no:cacheprovider " + " ".join(paths), image=image,
+                     counts=counts)
+        return res
+
+    def receipt(self, res: CommandResult, *, purpose: str, command: str, image: str | None,
+                counts: dict | None = None) -> None:
+        """Persist one execution: step, attempt, role, commit, backend, image and outcome (review M3)."""
+        counts = counts or {"summary": None, "passed": None, "failed": None, "errors": None}
         try:
             commit = self.git.out(self.worktree, "rev-parse", "HEAD")
         except Exception:
             commit = None
         it = self.store.current_iteration(self.wf_id)
         self.store.add_test_run(self.wf_id, {
-            "iteration": it["n"] if it else None, "step": self.step,
-            "purpose": purpose or ("suite" if not paths else " ".join(paths)),
-            "command": "python -m pytest -q -p no:cacheprovider " + " ".join(paths), "commit_sha": commit,
-            "exit_code": res.exit_code, "timed_out": res.timed_out, "seconds": round(res.duration, 3),
-            "summary": counts["summary"], "passed": counts["passed"], "failed": counts["failed"],
-            "errors": counts["errors"], "output_tail": res.output[-2000:],
-            "backend": f"{self.backend.name} ({self.backend.isolation})"})
-        return res
+            "iteration": it["n"] if it else None, "step": self.step, "purpose": purpose, "command": command,
+            "commit_sha": commit, "exit_code": res.exit_code, "timed_out": res.timed_out,
+            "seconds": round(res.duration, 3), "summary": counts["summary"], "passed": counts["passed"],
+            "failed": counts["failed"], "errors": counts["errors"], "output_tail": redact(res.output, code=True)[-2000:],
+            "backend": f"{self.backend.name} ({self.backend.isolation})", "image": image,
+            "attempt_row": self.attempt_id, "role": self.role})
 
 
 def pytest_counts(output: str) -> dict:

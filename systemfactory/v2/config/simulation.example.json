@@ -1,0 +1,12 @@
+{
+  "schema_version": 2,
+  "mode": "simulated",
+  "execution": "docker",
+  "profile": "balanced",
+  "limits": {
+    "max_cost_microusd": 0
+  },
+  "resources": {
+    "device_slots": 1
+  }
+}

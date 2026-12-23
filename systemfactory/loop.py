@@ -443,7 +443,8 @@ def render_feedback(n: int, agg: dict, decision: str, reason: str) -> str:
 
 # ------------------------------------------------------------------ progress / stall detection
 def assess_progress(previous: list[dict], current: dict, budget: dict, usage: dict,
-                    loop_started_at: float | None, now: float | None = None) -> tuple[str, str]:
+                    loop_started_at: float | None, now: float | None = None, *,
+                    overruns: list[str] | None = None) -> tuple[str, str]:
     """Decide the outcome of an iteration.
 
     previous: closed earlier iterations, each {n, fingerprint, failure_signature, blocking_count}.
@@ -452,6 +453,8 @@ def assess_progress(previous: list[dict], current: dict, budget: dict, usage: di
     """
     now = now or time.time()
     n, blocking = current["n"], current["blocking_count"]
+    if overruns:  # a hard limit was passed (an actual overrun): no outcome, not even a pass, ignores it (review H7)
+        return "exhausted", f"Iteration {n}: hard limit exceeded: " + "; ".join(overruns)
     if blocking == 0:
         unresolved = current.get("unresolved_count", 0)
         if unresolved:
@@ -481,6 +484,8 @@ def assess_progress(previous: list[dict], current: dict, budget: dict, usage: di
     max_loop = budget.get("max_loop_seconds")
     if max_loop and loop_started_at is not None and now - loop_started_at > max_loop:
         return "exhausted", f"Loop time budget exhausted ({now - loop_started_at:.0f}s > {max_loop}s)."
+    if overruns is not None:  # the ledger view was consulted: further spend is decided at admission, per call
+        return "revise", f"Iteration {n}: {blocking} blocking finding(s); sending feedback to the coding agent."
     if usage.get("cost_usd", 0) >= budget.get("max_cost_usd", float("inf")):
         return "exhausted", f"Cost budget exhausted (${usage['cost_usd']:.4f} >= ${budget['max_cost_usd']:.2f})."
     if usage.get("llm_tokens", 0) >= budget.get("max_llm_tokens", float("inf")):

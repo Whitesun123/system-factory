@@ -11,7 +11,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -22,10 +21,11 @@ if str(ROOT) not in sys.path:
 
 from evaluation.dataset import build_case  # noqa: E402
 from systemfactory import loop, reviewers  # noqa: E402
-from systemfactory.execution import resolve_backend  # noqa: E402
+from systemfactory.execution import IsolationUnavailable, resolve_backend  # noqa: E402
+from systemfactory.oracle import run_oracle  # noqa: E402
 from systemfactory.roles import BUG_ACCEPTANCE_CRITERIA, REPRO_TEMPLATE, extract_example, prose, requirement_texts, \
     scan_diff_text  # noqa: E402
-from systemfactory.sandbox import Git, scrubbed_env  # noqa: E402
+from systemfactory.sandbox import Git  # noqa: E402
 
 LABELS = json.loads((ROOT / "evaluation" / "labels.json").read_text(encoding="utf-8"))
 PYPROJECT = '[tool.pytest.ini_options]\ntestpaths = ["tests"]\npythonpath = ["."]\n'
@@ -48,8 +48,13 @@ def case_hash(case: dict) -> str:
 class Materialised:
     """A case as a real git repository: base commit, reproduction-test commit (checkpoint), patch commit."""
 
-    def __init__(self, case: dict, workdir: Path, gitconfig: Path, backend_name: str = "local"):
-        self.case, self.dir = case, workdir
+    def __init__(self, case: dict, workdir: Path, gitconfig: Path, backend_name: str = "local", *,
+                 model_generated: bool = False):
+        """`model_generated`: probes or candidates will come from a real model, so execution must be contained."""
+        if model_generated and backend_name != "docker":
+            raise IsolationUnavailable(f"model-generated checks always run in the Docker sandbox; backend "
+                                       f"'{backend_name}' was requested. Nothing was executed.")
+        self.case, self.dir, self.backend_name = case, workdir, backend_name
         self._probe_cache: dict[str, tuple[bool, str]] = {}
         self.repo, self.probes = workdir / "repo", workdir / "probes"
         self.repo.mkdir(parents=True)
@@ -57,7 +62,7 @@ class Materialised:
         self.git = Git(gitconfig)
         # Fail closed: a missing Docker daemon or image must stop the evaluation, not show up as failing tests
         # (which the metrics would count as caught defects and false blocks).
-        self.backend = resolve_backend(backend_name, require_isolation=backend_name == "docker")
+        self.backend = resolve_backend(backend_name, require_isolation=backend_name == "docker" or model_generated)
         r = self.repo
         (r / "shopkit").mkdir()
         (r / "tests").mkdir()
@@ -105,10 +110,13 @@ class Materialised:
         return res.ok, res.output
 
     def oracle_passes(self) -> bool:
+        """Run the hidden label oracle through the case's execution backend. Inconclusive runs raise: a timeout
+        or container failure must never be scored as a specification violation."""
         code = LABELS["oracles"][self.case["base"]]
-        r = subprocess.run([sys.executable, "-c", code], cwd=self.repo, capture_output=True, text=True,
-                           env=scrubbed_env(extra={"PYTHONPATH": str(self.repo)}), timeout=30)
-        return r.returncode == 0
+        res = run_oracle(code, self.repo, self.backend, require_container=self.backend_name == "docker", timeout=30)
+        if res.passed is None:
+            raise RuntimeError(f"oracle for {self.case['id']} was inconclusive on {res.backend}: {res.reason}")
+        return res.passed
 
     def bundle(self) -> dict:
         path = self.case["path"]

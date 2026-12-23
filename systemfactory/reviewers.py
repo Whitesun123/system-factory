@@ -20,6 +20,7 @@ import ast
 import doctest
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -28,13 +29,23 @@ import warnings
 from typing import TYPE_CHECKING, Callable, Mapping, Protocol
 
 from .loop import parse_unified_diff
+from .v2.activation import REVIEWERS as V2_REVIEWERS
 
 if TYPE_CHECKING:
+    from .inference import Session
     from .llm import Recorder
 
 
 class ReviewerError(Exception):
-    pass
+    """A review that could not be used. `usage` carries spend the provider reported before the failure."""
+
+    def __init__(self, message: str, *, usage: dict | None = None):
+        super().__init__(message)
+        self.usage = usage
+
+
+class ReviewerBlocked(ReviewerError):
+    """The review cannot run until a human changes the setup: repeating it would fail the same way."""
 
 
 class Tools(Protocol):
@@ -208,6 +219,9 @@ CLAUDE_MODEL = "claude-opus-5-5"
 CLAUDE_PRICING = {"claude-opus-5-5": (4.0, 20.0), "claude-opus-5": (5.0, 25.0), "claude-opus-4-8": (5.0, 25.0),
                   "claude-sonnet-5-5": (2.0, 10.0), "claude-fable-5-1": (10.0, 50.0)}
 
+CLAUDE_MAX_TOKENS = 16000
+PROMPT_FRAMING_TOKENS = 1000
+
 REVIEW_SYSTEM = (
     "You are an independent senior code reviewer in an automated bug-fix pipeline. Review the patch against "
     "the issue, the requirements and the test evidence. Report only defects you can justify from the material "
@@ -270,14 +284,27 @@ class ClaudeReviewer:
             return False, "anthropic SDK not installed (pip install anthropic)"
         return True, "configured"
 
+    rate_version = "claude-pricing-table-v1"
+
+    def bound(self, bundle: dict) -> tuple[int, int]:
+        """Upper bound reserved before the request: input tokens cannot exceed the prompt's UTF-8 bytes (plus a
+        fixed allowance for framing), output is capped by max_tokens, priced at the most expensive listed model
+        (a server-side fallback may serve another model)."""
+        prompt = REVIEW_SYSTEM + render_bundle(bundle)
+        in_bound = len(prompt.encode("utf-8")) + PROMPT_FRAMING_TOKENS
+        p_in = max(p for p, _ in CLAUDE_PRICING.values())
+        p_out = max(p for _, p in CLAUDE_PRICING.values())
+        # prices are USD per million tokens, i.e. micro-USD per token
+        return in_bound + CLAUDE_MAX_TOKENS, math.ceil(in_bound * p_in + CLAUDE_MAX_TOKENS * p_out)
+
     def review(self, bundle: dict, tools: Tools) -> dict:
         client = self._client
         if client is None:
             import anthropic
-            client = anthropic.Anthropic()
+            client = anthropic.Anthropic(max_retries=0)  # one reservation covers exactly one request
         response = client.beta.messages.create(
             model=self.model,
-            max_tokens=16000,
+            max_tokens=CLAUDE_MAX_TOKENS,
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",  # server-side refusal fallback, routed by refusal category
             output_config={"effort": "high"},
@@ -287,12 +314,17 @@ class ClaudeReviewer:
         served = getattr(response, "model", self.model)
         in_tok = response.usage.input_tokens
         out_tok = response.usage.output_tokens
-        p_in, p_out = CLAUDE_PRICING.get(served, CLAUDE_PRICING[CLAUDE_MODEL])
-        cost = (in_tok * p_in + out_tok * p_out) / 1_000_000
+        prices = CLAUDE_PRICING.get(served)  # a served model without a listed price has an unknown cost
+        cost = (in_tok * prices[0] + out_tok * prices[1]) / 1_000_000 if prices else None
+        spent = {"input_tokens": in_tok, "output_tokens": out_tok, "cost_usd": cost}
         if response.stop_reason == "refusal":
-            raise ReviewerError(f"model declined to review (cost ${cost:.4f})")
+            raise ReviewerError("model declined to review (cost "
+                                + (f"${cost:.4f})" if cost is not None else "unknown: unlisted model)"), usage=spent)
         text = "".join(b.text for b in response.content if b.type == "text")
-        data = parse_review_json(text)
+        try:
+            data = parse_review_json(text)
+        except Exception as e:  # noqa: BLE001  the tokens were consumed: report them with the failure
+            raise ReviewerError(f"unusable review reply: {e}", usage=spent) from e
         return {"verdict": data["verdict"], "summary": data.get("summary", ""), "findings": data.get("findings", []),
                 "input_tokens": in_tok, "output_tokens": out_tok, "cost_usd": cost, "model": served}
 
@@ -588,6 +620,10 @@ class OllamaReviewer:
         self.client = OllamaClient(base_url=base_url, timeout=timeout)
         self.recorder: Recorder | None = None  # set by the review panel so every call becomes an llm_calls row
 
+    def _session(self, recorder: Recorder) -> Session:
+        from .inference import LegacySession
+        return LegacySession(recorder, self.client, self.model)
+
     def available(self) -> tuple[bool, str]:
         st = self.client.status([self.model])
         if not st["reachable"]:
@@ -597,7 +633,9 @@ class OllamaReviewer:
         return True, f"ollama {st['version']} at {self.client.base_url}"
 
     def review(self, bundle: dict, tools: Tools) -> dict:
-        from .llm import ProviderError, parse_json
+        from .inference import parse_reply
+        from .llm import NEEDS_HUMAN, ProviderError
+        from .v2.routing.context import ContextOverflow
         system = (OLLAMA_REVIEW_SYSTEM.format(label=self.label, focus=self.focus, instructions=self.instructions)
                   + CHECKS_INSTRUCTIONS)
         inventory = function_inventory(bundle["files_after"])
@@ -608,12 +646,19 @@ class OllamaReviewer:
         if self.recorder is None:
             raise ReviewerError("no call recorder attached: refusing an unrecorded model call")
         try:
-            res, call = self.recorder.chat(self.client, self.model, messages, schema=OLLAMA_REVIEW_SCHEMA,
-                                           purpose=f"{self.label} review")
+            res, call = self._session(self.recorder).ask(messages, schema=OLLAMA_REVIEW_SCHEMA,
+                                                         purpose=f"{self.label} review")
+        except (*NEEDS_HUMAN, ContextOverflow) as e:
+            raise ReviewerBlocked(f"{type(e).__name__}: {e}") from e
         except ProviderError as e:
             raise ReviewerError(f"{type(e).__name__}: {e}") from e
-        data = parse_json(res.content)
+        try:
+            data = parse_reply(res)
+        except Exception as e:
+            self.recorder.malformed(call, str(e))
+            raise
         if data.get("verdict") not in ("approve", "request_changes"):
+            self.recorder.malformed(call, "reply did not match the review schema")
             raise ReviewerError("reviewer reply did not match the review schema")
         findings = []
         for f in data.get("findings", []):
@@ -650,7 +695,9 @@ class CommandReviewer:
         self.command = env.get(p)
         self.provider = env.get(f"{p}_PROVIDER", "unknown")
         self.model = env.get(f"{p}_MODEL", "unknown")
-        self.simulated = env.get(f"{p}_SIMULATED", "1") != "0"  # assume simulated unless declared real
+        # an operator's command runs an arbitrary process: it is a real external reviewer (untrusted, its output
+        # never treated as a fixture) unless it is explicitly declared a test double
+        self.simulated = env.get(f"{p}_SIMULATED", "0") == "1"
         self.timeout = float(env.get(f"{p}_TIMEOUT", "120"))
 
     def available(self) -> tuple[bool, str]:
@@ -667,9 +714,10 @@ class CommandReviewer:
         if res.returncode != 0:
             raise ReviewerError(f"reviewer command exited {res.returncode}: {res.stderr.strip()[-300:]}")
         data = parse_review_json(res.stdout)
+        # reported usage as given: validated by the ledger; a missing figure stays unknown, never zero
         return {"verdict": data["verdict"], "summary": data.get("summary", ""), "findings": data.get("findings", []),
-                "input_tokens": int(data.get("input_tokens", 0)), "output_tokens": int(data.get("output_tokens", 0)),
-                "cost_usd": float(data.get("cost_usd", 0.0))}
+                "input_tokens": data.get("input_tokens"), "output_tokens": data.get("output_tokens"),
+                "cost_usd": data.get("cost_usd")}
 
 
 # ------------------------------------------------------------------ registry
@@ -681,10 +729,27 @@ FACTORIES: dict[str, Callable[[], Reviewer]] = {
 FALLBACKS = ["simulated-spec", "simulated-diff"]
 
 
+def execution_of(name: str) -> str | None:
+    """Classify a reviewer adapter name for the effective policy without contacting any provider. None: unknown."""
+    if name in REVIEWER_FOCUS or name in V2_REVIEWERS:
+        return "real-local"
+    if name == "claude":
+        return "real-cloud"
+    if name.startswith("command:"):
+        return "simulated" if CommandReviewer(name.split(":", 1)[1]).simulated else "real-external"
+    factory = FACTORIES.get(name)
+    if factory is None:
+        return None
+    return "simulated" if getattr(factory(), "simulated", False) else "real-external"
+
+
 def make(name: str, options: dict | None = None, settings=None) -> Reviewer:
     options = options or {}
     if name.startswith("command:"):
         return CommandReviewer(name.split(":", 1)[1])
+    if name in V2_REVIEWERS:
+        from .target_reviewer import TargetReviewer
+        return TargetReviewer(name, options)
     if name in REVIEWER_FOCUS:
         models = options.get("models", {})
         default = {"ollama-a": getattr(settings, "reviewer_a_model", "phi4:14b"),

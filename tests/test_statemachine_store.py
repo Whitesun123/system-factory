@@ -47,6 +47,8 @@ def test_recover_stale_requeues_and_resets_running_step(store):
     store.update_step(step["id"], status=STEP.RUNNING)
     att = store.start_attempt(wf, step["id"], 1)
     store.update_workflow(wf, heartbeat_at=time.time() - 120)
+    assert store.recover_stale(stale_seconds=60) == []  # a live lease is never taken over implicitly (D33)
+    store.update_workflow(wf, lease_expires_at=time.time() - 1)  # the crashed worker's lease runs out
     assert store.recover_stale(stale_seconds=60) == [wf]
     assert store.get_workflow(wf)["state"] == WF.QUEUED
     assert store.get_step(wf, "triage")["status"] == STEP.PENDING

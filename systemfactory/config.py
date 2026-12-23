@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -88,6 +89,21 @@ class Settings:
             d.mkdir(parents=True, exist_ok=True)
         if not self.empty_gitconfig.exists():
             self.empty_gitconfig.write_text("", encoding="utf-8")
+        ident = self.data_dir / "installation-id"
+        try:  # exclusive create: concurrent starters agree on the first identity written
+            with open(ident, "x", encoding="utf-8") as f:
+                f.write(uuid.uuid4().hex)
+        except FileExistsError:
+            if not ident.read_text(encoding="utf-8").strip():  # interrupted first write: nothing can own it yet
+                ident.write_text(uuid.uuid4().hex, encoding="utf-8")
+
+    @property
+    def installation_id(self) -> str:
+        """Random identity of this data directory; marks the worktrees and branches it owns."""
+        value = (self.data_dir / "installation-id").read_text(encoding="utf-8").strip()
+        if not value:
+            raise RuntimeError(f"empty installation identity in {self.data_dir}")
+        return value
 
     def max_attempts_for(self, step: str) -> int:
         return self.max_attempts.get(step, self.max_attempts["default"])

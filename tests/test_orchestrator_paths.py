@@ -104,7 +104,7 @@ def test_closing_an_iteration_falls_back_to_failed_on_illegal_transition(orch):
     wf_id = submit_sample(orch, "shipping")
     it = orch.store.open_iteration(wf_id)
     orch.store.update_iteration(wf_id, it["n"], status=IT.TESTING)
-    orch._close_iteration(wf_id, IT.STALLED, "testing -> stalled is not a legal transition")
+    orch.store.close_open_iteration(wf_id, IT.STALLED, "testing -> stalled is not a legal transition")
     assert orch.store.current_iteration(wf_id)["status"] == IT.FAILED
 
 
@@ -145,10 +145,13 @@ def test_cli_end_to_end(tmp_path, monkeypatch, capsys):
     cli.main(["run"])
     cli.main(["status"])
     cli.main(["show", "1"])
-    cli.main(["approve", "1", "--by", "Demo Approver"])
+    # M2.4: approval names the artifact `show` printed (a 12+ character prefix is accepted)
+    shown = capsys.readouterr().out
+    reviewed = shown.split("artifact for review: ")[1][:12]
+    cli.main(["approve", "1", "--by", "Demo Approver", "--artifact", reviewed])
     cli.main(["export", "1", "--out", str(tmp_path / "ev")])
     cli.main(["runtime"])
-    out = capsys.readouterr().out
+    out = shown + capsys.readouterr().out
     assert "submitted workflow 1" in out and "workflow 1: approved" in out and "evidence written to" in out
     manifest = json.loads((tmp_path / "ev" / "run-manifest.json").read_text(encoding="utf-8"))
     assert manifest["workflow"]["state"] == "approved"

@@ -199,6 +199,14 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(body.detail ? JSON.stringify(body.detail) : r.statusText);
   return body;
 }
+// what the server decided when the workflow was submitted; anything it did not record is never called simulated or real
+function modeLabel(options) {
+  const mode = (options.policy || {}).mode || { simulated: "simulated", ollama: "real", v2: "real" }[options.runtime];
+  if (mode === "real") return `<span class="st s-real">REAL LOCAL INFERENCE</span>`;
+  if (mode === "simulated") return `<span class="st s-sim">SIMULATED</span>`;
+  if (mode === "mixed") return `<span class="st s-sim">MIXED: SIMULATED AND REAL</span>`;
+  return `<span class="st">MODE NOT RECORDED</span>`;
+}
 const chip = (s) => `<span class="st s-${esc(s)}">${esc(String(s).replace("_", " "))}</span>`;
 
 async function loadSamples() {
@@ -368,11 +376,17 @@ function renderCompare(d) {
 function renderDetail(d) {
   const w = d.workflow;
   const actions = [];
+  const view = d.review_view;
+  const frozen = view ? `<div class="small muted">Frozen proposal and gate (sanitized view)</div>
+    ${view.problems.map(p => `<div class="banner bad">${esc(p)}</div>`).join("")}
+    ${w.kind === "support" ? `<pre>${esc(view.content || "")}</pre>` : renderDiff(view.content || "")}
+    <pre>${esc(view.gate || "")}</pre>` : "";
   if (w.state === "awaiting_approval") actions.push(`
-    <div class="banner warn">Waiting for a human decision. Approving records the decision only; System Factory never merges, pushes or deploys.</div>
+    <div class="banner warn">Waiting for a human decision. Approving records the decision only; System Factory never merges, pushes or deploys.${w.data.artifact ? ` Reviewing artifact <code>${esc(w.data.artifact.sha256.slice(0, 16))}</code> (decision version ${esc(String(w.data.artifact.decision_version))}).` : ""}</div>
+    ${frozen}
     <div class="row"><input id="actor" placeholder="Your name (required)" style="width:200px">
       <input id="comment" placeholder="Comment (optional)" style="width:260px">
-      <button class="primary" id="approve">Approve</button><button class="danger" id="reject">Reject</button></div>`);
+      <button class="primary" id="approve" ${view?.problems.length ? "disabled" : ""}>${view ? "Approve" : "Freeze for review"}</button><button class="danger" id="reject">Reject</button></div>`);
   const btns = [];
   if (["queued","running","awaiting_approval","blocked","failed"].includes(w.state)) btns.push(`<button class="danger" id="cancel">${w.cancel_requested && w.state === "running" ? "Cancelling…" : "Cancel"}</button>`);
   if (["failed","blocked"].includes(w.state)) btns.push(`<button id="retry">Retry from failed step</button>`);
@@ -386,7 +400,7 @@ function renderDetail(d) {
       ${(escal.open_blocking || []).length ? `<br>Open blocking: ${escal.open_blocking.map(b => esc(b.id + " " + b.title)).join("; ")}` : ""}
       <br><span class="small">${esc(escal.recommended_action || "")}</span></div>` : "";
   const banner = escBanner ? escBanner : w.error ? `<div class="banner ${w.state === "blocked" ? "warn" : "bad"}"><b>${w.state === "blocked" ? "Blocked" : "Failed"}:</b> ${esc(w.error)}</div>`
-    : w.state === "approved" ? `<div class="banner ok">Approved by ${esc(d.approvals.at(-1)?.actor)}. Branch <code>${esc(w.branch)}</code> is ready for a human to merge.</div>` : "";
+    : w.state === "approved" ? `<div class="banner ok">Approved by ${esc(d.approvals.at(-1)?.actor)}. ${w.data.artifact?.candidate_commit ? `Approved commit <code>${esc(w.data.artifact.candidate_commit)}</code>. Verify the branch tip before merging.` : ""}</div>` : "";
 
   const steps = d.steps.map(s => {
     const pol = d.policies[s.role] || {};
@@ -412,6 +426,8 @@ function renderDetail(d) {
     body = d.evidence.length ? d.evidence.map(e => `<details data-ev="${e.id}" ${openDetails.has(String(e.id)) ? "open" : ""}>
       <summary>${esc(e.title)} <span class="small muted">· ${esc(e.step)} · ${esc(e.kind)} · ${fmtT(e.created_at)}</span></summary>${evidenceBody(e)}</details>`).join("")
       : `<div class="empty">No evidence yet.</div>`;
+  } else if (tab === "diff" && view) {
+    body = w.state === "awaiting_approval" ? "The frozen proposal is shown above." : frozen;
   } else if (tab === "diff") {
     const diff = [...d.evidence].reverse().find(e => e.kind === "diff") || [...d.evidence].reverse().find(e => e.kind === "patch");
     body = diff ? `<div class="small muted">${esc(diff.title)}</div>${renderDiff(diff.content)}` : `<div class="empty">No diff for this workflow.</div>`;
@@ -446,7 +462,7 @@ function renderDetail(d) {
 
   $("#detail").innerHTML = `
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="margin:0;text-transform:none;letter-spacing:0;font-size:16px;color:var(--ink)">#${w.id} ${esc(w.issue_title)}</h2>${chip(w.state)}
-      ${w.options.runtime === "ollama" ? `<span class="st s-real">REAL LOCAL INFERENCE</span>` : `<span class="st s-sim">SIMULATED</span>`}
+      ${modeLabel(w.options)}
       <span class="st s-${esc(w.options.execution || "local")}" title="execution backend for tests and checks">${(w.options.execution || "local") === "docker" ? "DOCKER SANDBOX" : "LOCAL PROCESS (weak isolation)"}</span>
       <a href="/api/workflows/${w.id}/export" style="margin-left:auto"><button>Export evidence (.zip)</button></a></div>
     ${banner}${actions.join("")}
@@ -468,8 +484,10 @@ function renderDetail(d) {
     lastDetail = ""; refresh();
   };
   if ($("#approve")) {
-    $("#approve").onclick = () => { const actor = $("#actor").value.trim(); if (!actor) return alert("Enter your name to approve."); act("approve", { actor, comment: $("#comment").value })(); };
-    $("#reject").onclick = () => { const actor = $("#actor").value.trim(); if (!actor) return alert("Enter your name to reject."); act("reject", { actor, comment: $("#comment").value })(); };
+    // the decision names the artifact this page displayed; the server refuses it if the proposal has changed since
+    const reviewed = w.data.artifact ? { artifact_sha256: w.data.artifact.sha256 } : {};
+    $("#approve").onclick = () => { const actor = $("#actor").value.trim(); if (!actor) return alert("Enter your name to approve."); act("approve", { actor, comment: $("#comment").value, ...reviewed })(); };
+    $("#reject").onclick = () => { const actor = $("#actor").value.trim(); if (!actor) return alert("Enter your name to reject."); act("reject", { actor, comment: $("#comment").value, ...reviewed })(); };
   }
   document.querySelectorAll("tr[data-call]").forEach(tr => tr.onclick = async () => {
     const c = await api(`/api/llm_calls/${tr.dataset.call}`);

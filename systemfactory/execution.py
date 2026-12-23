@@ -40,8 +40,12 @@ class ExecutionBackend(Protocol):
 
     def available(self) -> tuple[bool, str]: ...
 
+    def image_ref(self) -> str | None:
+        """The exact environment the code ran in (image name and ID), or None for the host interpreter."""
+        ...
+
     def run_python(self, args: list[str], *, workdir: Path, ro_dirs: dict[Path, str], timeout: float,
-                   should_stop: Callable[[], None] | None) -> CommandResult: ...
+                   should_stop: Callable[[], None] | None, env: dict[str, str] | None = None) -> CommandResult: ...
 
 
 class LocalExecutionBackend:
@@ -50,13 +54,17 @@ class LocalExecutionBackend:
     def available(self) -> tuple[bool, str]:
         return True, "host interpreter (process-level isolation only)"
 
+    def image_ref(self) -> str | None:
+        return None
+
     def run_python(self, args: list[str], *, workdir: Path, ro_dirs: dict[Path, str], timeout: float,
-                   should_stop: Callable[[], None] | None) -> CommandResult:
-        env = scrubbed_env(extra={"PYTHONPATH": str(workdir)})
-        return run_command([sys.executable, *args], workdir, timeout=timeout, env=env, should_stop=should_stop)
+                   should_stop: Callable[[], None] | None, env: dict[str, str] | None = None) -> CommandResult:
+        full = scrubbed_env(extra={"PYTHONPATH": str(workdir), **(env or {})})
+        return run_command([sys.executable, *args], workdir, timeout=timeout, env=full, should_stop=should_stop)
 
 
 _DOCKER_STATUS: dict[str, tuple[float, tuple[bool, str]]] = {}
+_IMAGE_IDS: dict[str, str] = {}
 _DOCKER_LOCK = threading.Lock()
 
 
@@ -100,9 +108,26 @@ class DockerExecutionBackend:
                              text=True, timeout=15, env=self._cli_env())
         if img.returncode != 0:
             return False, f"sandbox image '{self.image}' not built (run scripts/build_sandbox_image)"
+        with _DOCKER_LOCK:
+            _IMAGE_IDS[f"{self.docker}|{self.image}"] = img.stdout.strip()
         return True, f"docker {info.stdout.strip()}, image {self.image} ({img.stdout.strip()[:19]})"
 
-    def argv(self, args: list[str], *, workdir: Path, ro_dirs: dict[Path, str], name: str) -> list[str]:
+    def image_id(self) -> str | None:
+        """The immutable image this backend runs, resolved once and then pinned: every container of this backend
+        starts from exactly the image its receipts name, even if the tag is re-pointed meanwhile (review M3)."""
+        if getattr(self, "_pinned", None) is None:
+            self.available()
+            with _DOCKER_LOCK:
+                self._pinned = _IMAGE_IDS.get(f"{self.docker}|{self.image}")
+        return self._pinned
+
+    def image_ref(self) -> str | None:
+        """`name@sha256:...` of the pinned image; the bare name if it could never be resolved."""
+        image_id = self.image_id()
+        return f"{self.image}@{image_id}" if image_id else self.image
+
+    def argv(self, args: list[str], *, workdir: Path, ro_dirs: dict[Path, str], name: str,
+             env_names: tuple[str, ...] = ()) -> list[str]:
         mounts = {Path(workdir).resolve(): "/work", **{Path(k).resolve(): v for k, v in ro_dirs.items()}}
 
         def translate(a: str) -> str:
@@ -122,16 +147,24 @@ class DockerExecutionBackend:
                "--cpus", self.cpus, "--user", "65534:65534", "--ipc", "private",
                "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "PYTHONPATH=/work", "-e", "HOME=/tmp",
                "-e", "PYTHONIOENCODING=utf-8"]
+        for key in env_names:  # value comes from the docker CLI's own environment, never from its argv
+            cmd += ["-e", key]
         for host, inner in mounts.items():
             cmd += ["--mount", f"type=bind,source={host},target={inner},readonly"]
-        return cmd + ["-w", "/work", self.image, "python", *[translate(a) for a in args]]
+        return cmd + ["-w", "/work", self.image_id() or self.image, "python", *[translate(a) for a in args]]
 
     def run_python(self, args: list[str], *, workdir: Path, ro_dirs: dict[Path, str], timeout: float,
-                   should_stop: Callable[[], None] | None) -> CommandResult:
+                   should_stop: Callable[[], None] | None, env: dict[str, str] | None = None) -> CommandResult:
         name = f"sf-exec-{uuid.uuid4().hex[:12]}"
-        cmd = self.argv(args, workdir=workdir, ro_dirs=ro_dirs, name=name)
+        extra = dict(env or {})
+        if any(not k.startswith("SF_") for k in extra):
+            raise ValueError("only SF_* variables may be passed into the sandbox")
+        if self.image_id() is None:  # a container only ever starts from the immutable image its receipt names
+            raise IsolationUnavailable(f"the immutable ID of image {self.image} could not be resolved; refusing to "
+                                       "run by a mutable tag")
+        cmd = self.argv(args, workdir=workdir, ro_dirs=ro_dirs, name=name, env_names=tuple(sorted(extra)))
         try:
-            res = run_command(cmd, workdir, timeout=timeout + self.startup_slack, env=self._cli_env(),
+            res = run_command(cmd, workdir, timeout=timeout + self.startup_slack, env={**self._cli_env(), **extra},
                               should_stop=should_stop)
         finally:
             # Killing the CLI does not stop the container; always force-remove it by name. A slow removal must not

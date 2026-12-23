@@ -104,7 +104,7 @@ def test_feature_request_blocks_honestly_at_coding(orch):
     wf = orch.store.get_workflow(wf_id)
     assert wf["kind"] == "feature" and wf["state"] == WF.BLOCKED
     assert steps_by_name(orch, wf_id)["coding"]["status"] == STEP.BLOCKED
-    assert "LLM coding runtime" in wf["error"]
+    assert "handed off to a human developer" in wf["error"] and "reproduction" in wf["error"]
 
 
 def test_support_question_gets_draft_answer_for_approval(orch):

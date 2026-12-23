@@ -27,7 +27,10 @@ def test_api_end_to_end(settings):
 
         assert client.post(f"/api/workflows/{wf_id}/retry").status_code == 409
         assert client.post(f"/api/workflows/{wf_id}/approve", json={"actor": ""}).status_code == 422
-        r = client.post(f"/api/workflows/{wf_id}/approve", json={"actor": "Demo Approver", "comment": "ok"})
+        # M2.4: approval names the artifact the human reviewed (the dashboard sends the digest it displays)
+        reviewed = d["workflow"]["data"]["artifact"]["sha256"]
+        r = client.post(f"/api/workflows/{wf_id}/approve",
+                        json={"actor": "Demo Approver", "comment": "ok", "artifact_sha256": reviewed})
         assert r.json() == {"state": "approved"}
         assert client.post(f"/api/workflows/{wf_id}/cancel").status_code == 409
         assert client.get("/api/workflows/9999").status_code == 404

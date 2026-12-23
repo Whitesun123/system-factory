@@ -63,8 +63,8 @@ def main() -> int:
     ap.add_argument("--configs", required=True, help="comma-separated role=model, role in ollama-a/ollama-b")
     ap.add_argument("--budget-minutes", type=float, default=30.0, help="cumulative NEW inference wall time")
     ap.add_argument("--cases", help="comma-separated case ids (default: all)")
-    ap.add_argument("--execution", default="docker", choices=["local", "docker"],
-                    help="where probes/tests run; model-written checks are untrusted code, so docker is the default")
+    ap.add_argument("--execution", default="docker", choices=["docker"],
+                    help="where probes/tests run; reviewer checks are model-written, so only docker is accepted")
     args = ap.parse_args()
     configs = [tuple(c.split("=", 1)) for c in args.configs.split(",")]
     case_ids = args.cases.split(",") if args.cases else CASE_IDS
@@ -92,7 +92,7 @@ def main() -> int:
     for cid in case_ids:
         case = harness.load_case(cid)
         with tempfile.TemporaryDirectory() as td:
-            m = harness.Materialised(case, Path(td), settings.empty_gitconfig, args.execution)
+            m = harness.Materialised(case, Path(td), settings.empty_gitconfig, args.execution, model_generated=True)
             m.apply_patch()
             bundle = m.bundle()
             before = {case["path"]: case["before"]}  # grounding uses the pre-patch documentation

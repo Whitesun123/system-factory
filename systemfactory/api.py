@@ -20,9 +20,13 @@ from . import evidence as evidence_mod
 from . import reviewers as reviewers_mod
 from .config import Settings, runtime_info
 from .demo import SAMPLES, init_demo_repo
+from .llm import redact_obj
 from .orchestrator import Orchestrator, Worker
 from .roles import ROLE_POLICIES
 from .statemachine import IllegalTransition
+from .v2.api.routes import install as install_dashboard
+from .v2.config.schema import WorkflowConfig
+from .v2.resources.idle import IdleUnloader
 
 STATIC = Path(__file__).parent / "static"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -48,24 +52,39 @@ class SampleIn(BaseModel):
 class DecisionIn(BaseModel):
     actor: str = Field(min_length=1, max_length=80)
     comment: str = Field(default="", max_length=2000)
+    # the artifact the human reviewed (workflow data.artifact.sha256); a mismatch refuses the decision
+    artifact_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
-def create_app(settings: Settings | None = None, *, start_worker: bool = True) -> FastAPI:
+def close_streams(app: FastAPI) -> None:
+    """End event streams and chat answers, which would otherwise keep a stopping server waiting."""
+    app.state.stream_closing.set()
+    app.state.chat.stop_all()
+
+
+def create_app(settings: Settings | None = None, *, start_worker: bool = True,
+               config: WorkflowConfig | None = None, demo: bool = False) -> FastAPI:
     settings = settings or Settings.from_env()
     orch = Orchestrator(settings)
-    worker = Worker(orch)
+    managed = config is not None and any(p.manage_models for p in config.providers)
+    worker = Worker(orch, concurrency=1 if managed else None)  # two workflows would swap models at every turn
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         init_demo_repo(settings)  # creates the demo repo only if it does not exist
         if start_worker:
             worker.start()
+        idle.start()
         yield
+        close_streams(app)
+        idle.stop()
         if start_worker:
             worker.stop()
 
     app = FastAPI(title="System Factory", version="0.1.0", lifespan=lifespan)
     app.state.orch, app.state.worker = orch, worker
+    app.state.models = orch.models  # workflow calls, chat and the idle unloader report into it
+    idle = IdleUnloader(config, orch.models)
     status_cache: dict = {}
     allowed_hosts = LOCAL_HOSTS | {h.strip().lower() for h in os.environ.get("SF_ALLOWED_HOSTS", "").split(",") if h.strip()}
 
@@ -104,8 +123,7 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True) -
         if now - status_cache.get("at", 0) > 10:  # do not hammer Ollama from a 1.5 s polling dashboard
             status_cache.update(at=now, info=runtime_info(settings))
         return {"ok": True, "runtime": status_cache["info"], "counts": orch.store.counts_by_state(),
-                "worker": {"running": start_worker, "owner": worker.owner, "concurrency": worker.concurrency,
-                           "active_workflows": sorted(worker.active)},
+                "worker": {**worker.health(), "requested": start_worker},  # observed state, not the flag (M5)
                 "repo": str(settings.demo_repo)}
 
     @app.get("/api/samples")
@@ -147,9 +165,9 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True) -
 
     @app.get("/api/workflows")
     def list_workflows():
-        return [{k: w[k] for k in ("id", "issue_title", "issue_source", "kind", "state", "current_step",
-                                    "total_attempts", "created_at", "started_at", "finished_at", "updated_at",
-                                    "error", "usage")} for w in orch.store.list_workflows()]
+        return redact_obj([{k: w[k] for k in ("id", "issue_title", "issue_source", "kind", "state", "current_step",
+                                              "total_attempts", "created_at", "started_at", "finished_at",
+                                              "updated_at", "error", "usage")} for w in orch.store.list_workflows()])
 
     @app.get("/api/workflows/{wf_id}")
     def get_workflow(wf_id: int):
@@ -157,13 +175,16 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True) -
         if wf is None:
             raise HTTPException(404, f"workflow {wf_id} not found")
         steps = orch.store.get_steps(wf_id)
-        return {"workflow": wf, "steps": steps, "attempts": orch.store.get_attempts(wf_id),
-                "events": orch.store.get_events(wf_id), "evidence": orch.store.get_evidence(wf_id),
+        # secrets are redacted in every API response (M2.5); stored evidence stays byte-exact for verification
+        evidence = orch.store.get_evidence(wf_id)
+        view = evidence_mod.review_view(wf, evidence, settings.data_dir)
+        return {"review_view": view, **redact_obj({"workflow": wf, "steps": steps, "attempts": orch.store.get_attempts(wf_id),
+                "events": orch.store.get_events(wf_id), "evidence": evidence,
                 "approvals": orch.store.get_approvals(wf_id),
                 "iterations": orch.store.get_iterations(wf_id), "reviews": orch.store.get_reviews(wf_id),
                 "llm_calls": orch.store.get_llm_calls(wf_id), "tool_calls": orch.store.get_tool_calls(wf_id),
                 "test_runs": orch.store.get_test_runs(wf_id),
-                "policies": {s["role"]: ROLE_POLICIES.get(s["role"], {}) for s in steps}}
+                "policies": {s["role"]: ROLE_POLICIES.get(s["role"], {}) for s in steps}})}
 
     @app.get("/api/llm_calls/{call_id}")
     def llm_call(call_id: int):
@@ -180,12 +201,12 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True) -
 
     @app.post("/api/workflows/{wf_id}/approve")
     def approve(wf_id: int, d: DecisionIn):
-        guard(orch.approve, wf_id, d.actor, d.comment)
+        guard(orch.approve, wf_id, d.actor, d.comment, d.artifact_sha256, require_binding=True)
         return {"state": orch.store.workflow(wf_id)["state"]}
 
     @app.post("/api/workflows/{wf_id}/reject")
     def reject(wf_id: int, d: DecisionIn):
-        guard(orch.reject, wf_id, d.actor, d.comment)
+        guard(orch.reject, wf_id, d.actor, d.comment, d.artifact_sha256)
         return {"state": orch.store.workflow(wf_id)["state"]}
 
     @app.post("/api/workflows/{wf_id}/cancel")
@@ -195,7 +216,8 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True) -
 
     @app.post("/api/workflows/{wf_id}/retry")
     def retry(wf_id: int):
-        guard(orch.retry, wf_id, "dashboard")
-        return {"state": orch.store.workflow(wf_id)["state"]}
+        record = guard(orch.retry, wf_id, "dashboard")
+        return {"state": orch.store.workflow(wf_id)["state"], "retry": record}
 
+    install_dashboard(app, orch, app.state.models, config=config, demo=demo)
     return app

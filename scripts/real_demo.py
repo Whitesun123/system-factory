@@ -33,6 +33,18 @@ ORACLES = {  # full-specification checks run after the workflow; never shown to 
 }
 
 
+def scenario_oracle(wf: dict, sample: str, backend) -> dict:
+    """Score a finished workflow against its hidden oracle inside the container backend only.
+
+    The worktree holds model-written code, so the oracle runs under the same isolation as the workflow's tests.
+    An inconclusive run (timeout, container failure) is reported as None with its reason, never as a failure."""
+    from systemfactory.oracle import run_oracle
+    if not wf.get("worktree") or sample not in ORACLES:
+        return {"spec_satisfied_by_oracle": None, "oracle_reason": "no worktree or no oracle", "oracle_backend": None}
+    res = run_oracle(ORACLES[sample], Path(wf["worktree"]), backend, require_container=True, timeout=60)
+    return {"spec_satisfied_by_oracle": res.passed, "oracle_reason": res.reason, "oracle_backend": res.backend}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenarios", default="A,B,C,D,E")
@@ -48,7 +60,6 @@ def main() -> int:
     from systemfactory.execution import DockerExecutionBackend
     from systemfactory.llm import OllamaClient
     from systemfactory.orchestrator import Orchestrator, Worker
-    from systemfactory.sandbox import scrubbed_env
     from systemfactory.statemachine import IllegalTransition
 
     s = Settings.from_env()
@@ -64,13 +75,6 @@ def main() -> int:
     orch = Orchestrator(s)
     out_root = Path(args.out) if args.out else Path(args.data_dir) / "evidence"
     results = []
-
-    def oracle(wf: dict, sample: str) -> bool | None:
-        if not wf.get("worktree") or sample not in ORACLES:
-            return None
-        r = subprocess.run([sys.executable, "-c", ORACLES[sample]], cwd=wf["worktree"], capture_output=True,
-                           env=scrubbed_env(extra={"PYTHONPATH": wf["worktree"]}))
-        return r.returncode == 0
 
     def run(label: str, sample: str, options: dict | None = None, budget: dict | None = None,
             during=None) -> dict:
@@ -90,7 +94,7 @@ def main() -> int:
                "error": wf.get("error"), "iterations": len(its),
                "iteration_decisions": [i["decision"] for i in its],
                "quality_gate": (wf["data"].get("quality_gate") or {}).get("status"),
-               "spec_satisfied_by_oracle": oracle(wf, sample), "seconds": round(time.time() - t0, 1),
+               **scenario_oracle(wf, sample, DockerExecutionBackend()), "seconds": round(time.time() - t0, 1),
                "llm_calls": len(calls), "llm_calls_failed": sum(c["status"] != "ok" for c in calls),
                "tokens_in": sum(c["input_tokens"] or 0 for c in calls),
                "tokens_out": sum(c["output_tokens"] or 0 for c in calls),

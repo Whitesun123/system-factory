@@ -81,8 +81,11 @@ python -m systemfactory show 2
 ```
 
 ```bash
-python -m systemfactory approve 1 --by "Your Name" --comment "verified"
+python -m systemfactory approve 1 --by "Your Name" --comment "verified" --artifact <sha256 from show>
 ```
+
+`approve` requires the digest (or its first 12+ characters) of the artifact you reviewed, exactly as `show` prints it
+on the "artifact for review" line. It is refused if the proposal has changed since.
 
 ## Part 2: real local inference with Ollama (optional)
 
