@@ -29,20 +29,20 @@ flowchart LR
 
 ## Version 2 in action
 
-[![A real run of version 2, six times faster: three local models load, write, review and unload in turn](docs/media/first-real-run-preview.webp)](docs/media/first-real-run.mp4)
+[![A real run of version 2, six times faster: three local models load, write, review and unload in turn](docs/media/first-real-run-preview.webp)](docs/media/first-real-run.webp)
 
-**[▶ Watch the recording in real time (65 seconds)](docs/media/first-real-run.mp4)**; the preview above is six times faster. A coder and two reviewers, three different local models on one RTX 5080, solve a sample issue in a test repository, and the run stops for a person's approval. Every model state shown was confirmed by the model server. The light shows events of the workflow, not neurons of the model.
+**[▶ Watch the recording in real time (65 seconds)](docs/media/first-real-run.webp)** or [download the full-quality video](docs/media/first-real-run.mp4) (MP4, 8 MB); the preview above is six times faster. A coder and two reviewers, three different local models on one RTX 5080, solve a sample issue in a test repository, and the run stops for a person's approval. Every model state shown was confirmed by the model server. The light shows events of the workflow, not neurons of the model.
+
+![Live activity view of the recorded run while the first reviewer works](docs/media/v2-live-activity.webp)
 
 ![The proposed change waits for a person's decision, beside the network of agents that produced it](docs/media/v2-approval.webp)
 
-In this run both reviewers approved the first patch, but two of their own checks failed when they were executed. The work went back, and the coder also fixed a defect that nobody had reported.
+The picture above and the two below show another real run. In it, both reviewers approved the first patch, but two of their own checks failed when they were executed. The work went back, and the coder also fixed a defect that nobody had reported.
 
 | | |
 |---|---|
 | ![Timeline of the run: model loads, generation, reviews, tests and two failed checks](docs/media/v2-timeline.webp) | ![Replay of a recorded run at the moment Reviewer A works](docs/media/v2-replay.webp) |
 | Timeline: loading, writing, reviewing and testing; the red rings are the failed checks | Replay of the recorded run, labelled as such |
-
-![Live activity view while the second model reviews](docs/media/v2-live-activity.webp)
 
 ### Try version 2
 
