@@ -1,5 +1,10 @@
 # System Factory
 
+> ### 🚀 [Version 2 is on the `v2-development` branch →](https://github.com/Whitesun123/system-factory/tree/v2-development)
+> A new live dashboard, three local models that take turns on one GPU, and measured real runs. It is still in development; `main` holds the version 1 release.
+>
+> [Watch the first real run](#version-2-in-action) · [Benchmark report](https://github.com/Whitesun123/system-factory/blob/v2-development/docs/v2/FIRST_REAL_SESSION.md) · [Model downloads](https://github.com/Whitesun123/system-factory/blob/v2-development/models/README.md) · [Progress](https://github.com/Whitesun123/system-factory/blob/v2-development/PROGRESS.md) · [Try it](#try-version-2)
+
 A local orchestrator that takes a software issue from report to a reviewed, tested patch that waits for a human
 decision. A **deterministic control plane** runs the pipeline. **Models only work inside steps**, and every claim a
 model makes is checked by executing something before it can affect a decision. System Factory never merges, pushes
@@ -21,6 +26,39 @@ flowchart LR
     F -- stalled / budget / unresolved --> H[Blocked: escalated to a human]
     F -- pass --> G[Quality gate: re-verifies everything] --> A[Human approval]
 ```
+
+## Version 2 in action
+
+[![A real run of version 2, six times faster: three local models load, write, review and unload in turn](docs/media/first-real-run-preview.webp)](docs/media/first-real-run.mp4)
+
+**[▶ Watch the recording in real time (65 seconds)](docs/media/first-real-run.mp4)**; the preview above is six times faster. A coder and two reviewers, three different local models on one RTX 5080, solve a sample issue in a test repository, and the run stops for a person's approval. Every model state shown was confirmed by the model server. The light shows events of the workflow, not neurons of the model.
+
+![The proposed change waits for a person's decision, beside the network of agents that produced it](docs/media/v2-approval.webp)
+
+In this run both reviewers approved the first patch, but two of their own checks failed when they were executed. The work went back, and the coder also fixed a defect that nobody had reported.
+
+| | |
+|---|---|
+| ![Timeline of the run: model loads, generation, reviews, tests and two failed checks](docs/media/v2-timeline.webp) | ![Replay of a recorded run at the moment Reviewer A works](docs/media/v2-replay.webp) |
+| Timeline: loading, writing, reviewing and testing; the red rings are the failed checks | Replay of the recorded run, labelled as such |
+
+![Live activity view while the second model reviews](docs/media/v2-live-activity.webp)
+
+### Try version 2
+
+It needs Python 3.11 or newer, Git, and Node to build the dashboard. Without models it runs a labelled demonstration and simulated samples:
+
+```bash
+git clone -b v2-development https://github.com/Whitesun123/system-factory.git
+cd system-factory
+python -m pip install -r requirements.txt -c constraints.txt
+cd dashboard && npm ci && npm run build && cd ..
+python -m systemfactory serve --demo
+```
+
+Then open http://127.0.0.1:8765/app/. Real local models also need Docker, a model server and [the model files](https://github.com/Whitesun123/system-factory/blob/v2-development/models/README.md).
+
+**The rest of this page describes version 1.**
 
 ## The problem
 
@@ -86,7 +124,10 @@ the token counts Ollama reported, timing, and the sanitized prompt and response.
 falls back to a simulation. Claude and external-command reviewer adapters exist but are disabled without explicit
 keys and approval.
 
-## Screenshots
+## Version 1 screenshots
+
+<details>
+<summary>Show the classic dashboard</summary>
 
 Real captures of the dashboard serving recorded workflows from the final-code real run (`examples/evidence/real/run-2-7f6a5b2`):
 
@@ -99,6 +140,8 @@ Real captures of the dashboard serving recorded workflows from the final-code re
 
 Deterministic-runtime captures: [01](docs/screenshots/01-iterations-review-loop.png), [02](docs/screenshots/02-stall-escalation.png),
 [03](docs/screenshots/03-agents-test-evidence.png).
+
+</details>
 
 ## One-command demo
 
