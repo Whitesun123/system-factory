@@ -177,6 +177,7 @@ Scope: the owner moved the dashboard ahead of M4.3. Existing work was first save
 - Afterwards M4.3 was completed: measured RAM and load times per model (D76), load time in the router's ranking, and a stop, a server crash and idle unloading on the real server. All recovered as designed ([addendum](docs/v2/FIRST_REAL_SESSION.md#addendum-later-on-2026-12-23-interrupted-loads-and-measured-needs)).
 - An independent review of these changes found one serious display fault: a replay could show a model as loaded while the previous one was still being unloaded. Each call now records when its request was sent, and the views use that time.
 - For publication, trailer lines were removed from old commit messages. Every commit got a new ID; [this table](docs/history-map.json) maps the old ones, which recorded evidence still names.
+- The first run of the whole v2 suite on Linux (GitHub) had 1,007 passed and 16 failed. Those tests gave the sandbox pytest's private folder, which its unprivileged user cannot read there. Product code mounts Git worktrees and was not affected; the tests now use such a folder.
 - For publication the model files are replaced by [download links](models/README.md).
 
 ## Verification record

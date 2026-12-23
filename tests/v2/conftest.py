@@ -32,3 +32,12 @@ def fixture_reply(fixture_model: ModelRef) -> ChatResult:
 @pytest.fixture
 def unknown_capacity(observed_at: datetime) -> Snapshot:
     return Snapshot(observed_at, "fixture-device", None, None, None, None, "fixture")
+
+
+@pytest.fixture
+def worktree(tmp_path):
+    """A folder with the permissions Git gives a worktree. pytest keeps `tmp_path` itself private to its owner, and on
+    Linux the sandbox's unprivileged user rightly cannot read that."""
+    folder = tmp_path / "worktree"
+    folder.mkdir()
+    return folder

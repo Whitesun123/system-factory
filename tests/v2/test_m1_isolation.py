@@ -130,13 +130,13 @@ def test_git_helper_ignores_repository_hooks_and_fsmonitor(tmp_path):
 
 
 @needs_docker
-def test_oracle_executes_inside_the_container(tmp_path):
-    (tmp_path / "mod.py").write_text("def f():\n    return 2\n", encoding="utf-8")
+def test_oracle_executes_inside_the_container(worktree):
+    (worktree / "mod.py").write_text("def f():\n    return 2\n", encoding="utf-8")
     code = "import os; from mod import f; assert os.getuid() == 65534 and os.getcwd() == '/work' and f() == 2"
-    res = run_oracle(code, tmp_path, DOCKER, require_container=True)
+    res = run_oracle(code, worktree, DOCKER, require_container=True)
     assert res.passed is True and res.backend == "docker (container)", res.reason
-    assert run_oracle("from mod import f; assert f() == 3", tmp_path, DOCKER, require_container=True).passed is False
-    (tmp_path / "early.py").write_text("import os\nos._exit(0)\n", encoding="utf-8")
-    assert run_oracle("import early; assert False", tmp_path, DOCKER, require_container=True).passed is None
+    assert run_oracle("from mod import f; assert f() == 3", worktree, DOCKER, require_container=True).passed is False
+    (worktree / "early.py").write_text("import os\nos._exit(0)\n", encoding="utf-8")
+    assert run_oracle("import early; assert False", worktree, DOCKER, require_container=True).passed is None
     assert DRIVER_IN_CONTAINER.startswith("/sf/")
 

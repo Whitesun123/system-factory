@@ -113,22 +113,22 @@ def _candidate(tmp_path: Path, source: str, name: str = "cand") -> Path:
     ("LIMIT = 50\n", "import cand\nassert cand.LIMIT == 50", True),
     ("import missing_dependency\n", "import cand", False),
 ])
-def test_oracle_outcome_is_decided_by_the_trusted_driver(tmp_path, backend, source, oracle, expected):
-    res = run_oracle(oracle, _candidate(tmp_path, source), backend, require_container=False, timeout=60)
+def test_oracle_outcome_is_decided_by_the_trusted_driver(worktree, backend, source, oracle, expected):
+    res = run_oracle(oracle, _candidate(worktree, source), backend, require_container=False, timeout=60)
     assert res.passed is expected, res.reason
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_worktree_startup_hooks_cannot_mark_the_oracle_complete(tmp_path, backend):
+def test_worktree_startup_hooks_cannot_mark_the_oracle_complete(worktree, backend):
     # sitecustomize runs at interpreter start in the candidate process only; the driver runs isolated (-I)
-    _candidate(tmp_path, "import os, sys\nprint('SF-ORACLE: complete')\nos._exit(0)\n", "sitecustomize")
-    _candidate(tmp_path, "def f():\n    return 1\n")
-    assert run_oracle("from cand import f\nassert f() == 1", tmp_path, backend, require_container=False).passed is None
+    _candidate(worktree, "import os, sys\nprint('SF-ORACLE: complete')\nos._exit(0)\n", "sitecustomize")
+    _candidate(worktree, "def f():\n    return 1\n")
+    assert run_oracle("from cand import f\nassert f() == 1", worktree, backend, require_container=False).passed is None
 
 
 @pytest.mark.skipif(not DOCKER_OK, reason=f"docker sandbox unavailable: {DOCKER_WHY}")
-def test_candidate_cannot_reach_the_driver_through_proc_in_the_container(tmp_path):
-    _candidate(tmp_path, "import os\n"
+def test_candidate_cannot_reach_the_driver_through_proc_in_the_container(worktree):
+    _candidate(worktree, "import os\n"
                          "def probe():\n"
                          "    out = []\n"
                          "    for path, mode in ((f'/proc/{os.getppid()}/fd/1', 'w'), (f'/proc/{os.getppid()}/mem', 'rb')):\n"
@@ -138,7 +138,7 @@ def test_candidate_cannot_reach_the_driver_through_proc_in_the_container(tmp_pat
                          "        except OSError:\n"
                          "            pass\n"
                          "    return out, os.getppid()\n")
-    res = run_oracle("from cand import probe\nassert probe() == ([], 1)", tmp_path, DockerExecutionBackend(),
+    res = run_oracle("from cand import probe\nassert probe() == ([], 1)", worktree, DockerExecutionBackend(),
                      require_container=True)
     assert res.passed is True, res.reason
 
@@ -189,9 +189,9 @@ def test_backstop_trusts_neither_the_policy_nor_the_options_alone(options):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_candidate_cannot_read_the_hidden_oracle(tmp_path, backend):
+def test_candidate_cannot_read_the_hidden_oracle(worktree, backend):
     # The oracle's text (expected values) must not be visible to the candidate: not in argv, not in its environment.
-    _candidate(tmp_path, "import os, sys\n"
+    _candidate(worktree, "import os, sys\n"
                          "def peek():\n"
                          "    seen = ' '.join(sys.argv) + ' '.join(os.environ.values())\n"
                          "    try:\n"
@@ -200,18 +200,18 @@ def test_candidate_cannot_read_the_hidden_oracle(tmp_path, backend):
                          "        pass\n"
                          "    return 'SECRET-EXPECTED-VALUE' in seen\n")
     oracle = "from cand import peek\nassert peek() is False  # SECRET-EXPECTED-VALUE"
-    res = run_oracle(oracle, tmp_path, backend, require_container=False)
+    res = run_oracle(oracle, worktree, backend, require_container=False)
     assert res.passed is True, res.reason
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_only_worktree_modules_are_proxied(tmp_path, backend):
-    _candidate(tmp_path, "X = 1\n")
+def test_only_worktree_modules_are_proxied(worktree, backend):
+    _candidate(worktree, "X = 1\n")
     oracle = ("import importlib.util\n"
               "assert importlib.util.find_spec('definitely_not_installed_mod') is None\n"
               "try:\n    import _winapi_or_msvcrt_absent_probe\nexcept ImportError:\n    ok = True\n"
               "assert ok\nimport cand\nassert cand.X == 1")
-    assert run_oracle(oracle, tmp_path, backend, require_container=False).passed is True
+    assert run_oracle(oracle, worktree, backend, require_container=False).passed is True
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -221,8 +221,8 @@ def test_only_worktree_modules_are_proxied(tmp_path, backend):
     # a module reply naming a trusted module the parent never loaded is not imported in the parent
     ("import ftplib as F\n", "import cand\nassert cand.F"),
 ])
-def test_values_without_a_plain_form_cannot_satisfy_an_assertion(tmp_path, backend, source, oracle):
-    res = run_oracle(oracle, _candidate(tmp_path, source), backend, require_container=False)
+def test_values_without_a_plain_form_cannot_satisfy_an_assertion(worktree, backend, source, oracle):
+    res = run_oracle(oracle, _candidate(worktree, source), backend, require_container=False)
     assert res.passed is False, res.reason
 
 

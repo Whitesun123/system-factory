@@ -99,9 +99,9 @@ def test_container_checks_record_the_exact_image(orch):
 
 
 @needs_docker
-def test_oracle_result_names_the_image(tmp_path):
-    (tmp_path / "m.py").write_text("def f():\n    return 1\n", encoding="utf-8")
-    res = run_oracle("from m import f\nassert f() == 1\n", tmp_path, DockerExecutionBackend(), require_container=True)
+def test_oracle_result_names_the_image(worktree):
+    (worktree / "m.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    res = run_oracle("from m import f\nassert f() == 1\n", worktree, DockerExecutionBackend(), require_container=True)
     assert res.passed is True and res.image and "@sha256:" in res.image
 
 
