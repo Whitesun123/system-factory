@@ -258,7 +258,7 @@ def _clean_path() -> None:
         p = p.replace("\\", "/").rstrip("/")
         return p.lower() if sys.platform == "win32" else p
 
-    cwd = norm(native.getcwd())  # type: ignore[attr-defined]
+    cwd = norm(native.getcwd())  # type: ignore[attr-defined, unused-ignore]  # needed on Windows only
     sys.path[:] = [p for p in sys.path if (p.startswith("/") or p[1:3] in (":/", ":\\"))
                    and norm(p) != cwd and not norm(p).startswith(cwd + "/")]
 
