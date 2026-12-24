@@ -10,6 +10,7 @@ last statement. Nothing the candidate prints or returns can mark the oracle comp
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,7 +32,7 @@ class OracleResult:
 
 
 def run_oracle(code: str, worktree: Path, backend: ExecutionBackend, *, require_container: bool,
-               timeout: float = 60.0) -> OracleResult:
+               timeout: float = 60.0, should_stop: Callable[[], None] | None = None) -> OracleResult:
     if require_container and backend.isolation != "container":
         raise IsolationUnavailable(f"oracle requires container isolation; backend '{backend.name}' provides "
                                    f"'{backend.isolation}'. Nothing was executed.")
@@ -40,7 +41,7 @@ def run_oracle(code: str, worktree: Path, backend: ExecutionBackend, *, require_
     # candidate process starts.
     image = _image(backend)  # the environment as it is when the run starts
     res = backend.run_python(["-I", str(DRIVER)], workdir=Path(worktree), ro_dirs={DRIVER: DRIVER_IN_CONTAINER},
-                             timeout=timeout, should_stop=None, env={driver.ORACLE_ENV: code})
+                             timeout=timeout, should_stop=should_stop, env={driver.ORACLE_ENV: code})
     label = f"{backend.name} ({backend.isolation})"
     if res.timed_out:
         return OracleResult(None, f"oracle timed out after {timeout:g}s", label, res.exit_code, True, image)

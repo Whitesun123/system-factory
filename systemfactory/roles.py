@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import artifact, gitops, loop, proposals, receipts, repair, reproduction, requirements_index, search_coder, worktrees
+from . import artifact, feature, gitops, loop, proposals, receipts, repair, reproduction, requirements_index, search_coder, worktrees
 from . import reviewers as reviewers_mod
 from .context import BlockedError, PermanentError, StepContext
 from .ledger import overruns
@@ -71,6 +71,8 @@ def triage(ctx: StepContext) -> dict:
     kind = max(["bug", "feature", "support"], key=lambda k: scores[k])  # ties: bug > feature > support
     if scores[kind] == 0:
         kind = "support"
+    if ctx.data.get("feature"):  # said by the person who started it, not guessed
+        kind = "feature"
     ranked = sorted(scores.values(), reverse=True)
     confidence = round((ranked[0] - ranked[1]) / max(ranked[0], 1), 2)
     severity = "high" if any(w in text for w in HIGH_SEVERITY) else ("low" if kind == "support" else "medium")
@@ -100,10 +102,11 @@ def requirements(ctx: StepContext) -> dict:
     prd = {"title": wf["issue_title"], "type": kind, "problem": prose(wf["issue_body"]),
            "generator": "template PRD v1 (deterministic)"}
     if kind == "bug" and example:
-        examples = doctest.DocTestParser().get_examples(example)
-        prd["expected_behavior"] = [{"call": e.source.strip(), "expected": e.want.strip()}
-                                    for e in examples if e.want.strip()]
+        prd["expected_behavior"] = _expected(example)
         prd["acceptance_criteria"] = list(BUG_ACCEPTANCE_CRITERIA)
+    elif kind == "feature" and wf["data"].get("feature"):
+        prd["expected_behavior"] = _expected(example)
+        prd["acceptance_criteria"] = list(feature.ACCEPTANCE_CRITERIA)
     elif kind == "bug":
         prd["acceptance_criteria"] = ["Reporter provides a runnable reproduction example"]
         prd["open_questions"] = ["No `>>>` reproduction example in the issue; cannot derive a failing test."]
@@ -114,6 +117,11 @@ def requirements(ctx: StepContext) -> dict:
         prd["open_questions"] = ["Exact output format, edge cases and error handling are unspecified."]
     ctx.evidence("prd", "Product requirements (PRD)", _render_prd(prd))
     return prd
+
+
+def _expected(example: str | None) -> list[dict[str, str]]:
+    return [{"call": e.source.strip(), "expected": e.want.strip()}
+            for e in doctest.DocTestParser().get_examples(example or "") if e.want.strip()]
 
 
 def _render_prd(prd: dict) -> str:
@@ -130,7 +138,8 @@ def plan(ctx: StepContext) -> dict:
     wf = ctx.wf
     triage_out = wf["data"]["triage"]
     targets = triage_out["components"]
-    proposal = _model_plan(ctx, targets) if proposals.assigned(ctx, "planner") else None
+    judged = wf["kind"] != "feature" or wf["data"].get("feature")  # otherwise it stops before coding: ask no model
+    proposal = _model_plan(ctx, targets) if judged and proposals.assigned(ctx, "planner") else None
     if proposal:
         targets = list(proposal["targets"])
     if not targets:
@@ -143,11 +152,14 @@ def plan(ctx: StepContext) -> dict:
               "Security scan + review of the fix diff",
               "Stop and wait for human approval (no merge, no deploy)"]
              if wf["kind"] == "bug" else
-             ["Create isolated git worktree", f"Implement feature in: {', '.join(targets)}",
-              "Add tests", "Run suite, security scan, review", "Wait for human approval"])
+             ["Create isolated git worktree on branch sf/wf-%d" % ctx.wf_id, *feature.PLAN_STEPS])
+    bug = wf["kind"] == "bug"
     out = {"target_files": targets, "steps": steps,
-           "test_strategy": "fail-before / pass-after reproduction test + full regression suite",
-           "risks": ["Search-based repair can overfit a single example; the human reviewer must judge the diff."],
+           "test_strategy": "fail-before / pass-after reproduction test + full regression suite" if bug else
+           "fail-before / pass-after acceptance examples + checks held back from the agents + full regression suite",
+           "risks": ["Search-based repair can overfit a single example; the human reviewer must judge the diff." if bug else
+                     "The examples and held-back checks cover only what their author thought of; the human reviewer must "
+                     "judge the diff."],
            "planner": "template planner v1 (deterministic)"}
     if proposal:
         out.update(planner=f"{proposal['provider']}/{proposal['model']} (targets and risks; checked by rules)",
@@ -215,7 +227,12 @@ def workspace(ctx: StepContext) -> dict:
 
 
 def reproduce(ctx: StepContext) -> dict:
+    """The evidence that must exist before any coding: a reproduced bug, or the missing behaviour of a feature."""
     wf = ctx.wf
+    wanted = wf["data"].get("feature")
+    if wf["kind"] == "feature" and not wanted:
+        raise BlockedError("A feature needs acceptance examples and at least one check that the agents do not see, both "
+                           "written by a person. Start it again as a new feature, or hand it to a developer.")
     base = wf["base_commit"]
     reset_worktree(ctx, base)
 
@@ -237,23 +254,45 @@ def reproduce(ctx: StepContext) -> dict:
         test_rel, REPRO_TEMPLATE.format(issue_id=issue_id, title=safe_title, example=example))
 
     res = ctx.run_pytest(test_rel)
-    outcome = reproduction.classify(res, test_rel, issue_id, example)
+    outcome = feature.classify(res, test_rel, issue_id, example, _base_files(ctx, repo_python_files(ctx))) if wanted else \
+        reproduction.classify(res, test_rel, issue_id, example)
     record = outcome.to_record(reproduction.node_id(test_rel, issue_id))
     ctx.evidence("test_run", "Reproduction test on base commit (expected to FAIL)", res.output[-4000:],
                  exit_code=res.exit_code, summary=pytest_summary(res.output), commit=base, expected="fail",
                  reproduction=record)
     if outcome.status == "not_reproduced":
-        raise BlockedError(f"Could not reproduce: the issue example already passes on base {base[:10]}. "
-                           "Needs more information from the reporter.")
+        raise BlockedError(f"The acceptance examples already pass on base {base[:10]}: there is nothing to add." if wanted
+                           else f"Could not reproduce: the issue example already passes on base {base[:10]}. "
+                                "Needs more information from the reporter.")
     if outcome.status != "reproduced":
         raise BlockedError(f"Reproduction inconclusive on base {base[:10]}: {outcome.reason}. A failure that is "
                            "not the issue's own expectation cannot prove the bug; needs a human or a better example.")
-    commit = commit_all(ctx, [test_rel], f"test: reproduce issue #{issue_id}\n\nGenerated by System Factory QA role.")
+    held_back = _held_back_on_base(ctx, wanted) if wanted else {}
+    commit = commit_all(ctx, [test_rel], f"test: acceptance examples of feature #{issue_id}\n\nWritten by the person who "
+                        "asked for it." if wanted else f"test: reproduce issue #{issue_id}\n\nGenerated by System Factory QA role.")
     record["test_blob"] = ctx.git.out(ctx.worktree, "rev-parse", f"{commit}:{test_rel}")
-    ctx.log(f"Reproduced: {outcome.reason}; {test_rel} committed as checkpoint {commit[:10]}")
+    ctx.log(f"{'Not there yet' if wanted else 'Reproduced'}: {outcome.reason}; {test_rel} committed as checkpoint {commit[:10]}")
     out = {"test_path": test_rel, "commit": commit, "base_failure": pytest_summary(res.output),
-           "baseline": pytest_summary(baseline.output), "reproduction": record}
-    return {**out, "qa": _model_checks(ctx)} if proposals.assigned(ctx, "qa") else out
+           "baseline": pytest_summary(baseline.output), "reproduction": record, **held_back}
+    # the acceptance of a feature belongs to the person: a tester could only check functions that already exist
+    return {**out, "qa": _model_checks(ctx)} if not wanted and proposals.assigned(ctx, "qa") else out
+
+
+def _held_back_on_base(ctx: StepContext, wanted: dict) -> dict:
+    results = feature.run(feature.from_records(wanted["held_back"]), ctx.worktree, ctx.backend,
+                          require_container=bool(ctx.wf["options"].get("require_isolation")), check_stop=ctx.check_stop)
+    ctx.charge(test_runs=len(results))
+    ctx.evidence("checks", "Held-back checks on the unchanged code (no agent is shown them)", feature.render(results),
+                 results=results)
+    undecided = [r["id"] for r in results if r["passed"] is None]
+    if undecided:
+        raise BlockedError(f"Held-back check(s) {', '.join(undecided)} could not be decided on the unchanged code; see the "
+                           "evidence")
+    failing = sum(not r["passed"] for r in results)
+    if not failing:
+        raise BlockedError("Every held-back check already passes on the unchanged code, so they cannot show that the "
+                           "feature was added. Write one for the new behaviour.")
+    return {"held_back": {"checks": len(results), "failing_on_base": failing}}
 
 
 def _model_checks(ctx: StepContext) -> dict:
@@ -289,10 +328,9 @@ def _model_checks(ctx: StepContext) -> dict:
 # ------------------------------------------------------------------ loop step 1: coding (revision-aware)
 def coding(ctx: StepContext) -> dict:
     wf = ctx.wf
-    if wf["kind"] != "bug":
-        raise BlockedError("The coding step only repairs bugs that have a failing reproduction test, whichever coder "
-                           "is configured (the simulated search-based repair or an Ollama coder). A feature has no "
-                           "reproduction to verify against, so it is handed off to a human developer.")
+    if wf["kind"] != "bug" and not wf["data"].get("reproduce"):  # stored before features had a baseline
+        raise BlockedError("This feature has no acceptance baseline to verify against, so it is handed off to a human "
+                           "developer.")
     it = ctx.store.open_iteration(ctx.wf_id)
     n = it["n"]
     data = wf["data"]

@@ -28,6 +28,7 @@ import tokenize
 import warnings
 from typing import TYPE_CHECKING, Callable, Mapping, Protocol
 
+from .feature import REVIEWER_NOTE
 from .loop import NOT_A_LITERAL, parse_unified_diff
 from .v2.activation import REVIEWERS as V2_REVIEWERS
 
@@ -235,6 +236,10 @@ REVIEW_SYSTEM = (
 )
 
 
+def _review_system(bundle: dict) -> str:
+    return REVIEW_SYSTEM + (REVIEWER_NOTE if bundle["prd"].get("type") == "feature" else "")
+
+
 def render_bundle(bundle: dict) -> str:
     parts = [f"# Issue\n{bundle['issue']['title']}\n\n{bundle['issue']['body']}",
              "# Requirements (PRD)\n" + json.dumps(bundle["prd"], indent=1),
@@ -290,7 +295,7 @@ class ClaudeReviewer:
         """Upper bound reserved before the request: input tokens cannot exceed the prompt's UTF-8 bytes (plus a
         fixed allowance for framing), output is capped by max_tokens, priced at the most expensive listed model
         (a server-side fallback may serve another model)."""
-        prompt = REVIEW_SYSTEM + render_bundle(bundle)
+        prompt = _review_system(bundle) + render_bundle(bundle)
         in_bound = len(prompt.encode("utf-8")) + PROMPT_FRAMING_TOKENS
         p_in = max(p for p, _ in CLAUDE_PRICING.values())
         p_out = max(p for _, p in CLAUDE_PRICING.values())
@@ -308,7 +313,7 @@ class ClaudeReviewer:
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",  # server-side refusal fallback, routed by refusal category
             output_config={"effort": "high"},
-            system=REVIEW_SYSTEM,
+            system=_review_system(bundle),
             messages=[{"role": "user", "content": render_bundle(bundle)}],
         )
         served = getattr(response, "model", self.model)
@@ -637,7 +642,7 @@ class OllamaReviewer:
         from .llm import NEEDS_HUMAN, ProviderError
         from .v2.routing.context import ContextOverflow
         system = (OLLAMA_REVIEW_SYSTEM.format(label=self.label, focus=self.focus, instructions=self.instructions)
-                  + CHECKS_INSTRUCTIONS)
+                  + CHECKS_INSTRUCTIONS + (REVIEWER_NOTE if bundle["prd"].get("type") == "feature" else ""))
         inventory = function_inventory(bundle["files_after"])
         listing = "\n".join(f"- {f['file']}: `{f['signature']}`" for f in inventory) or "(none)"
         messages = [{"role": "system", "content": system},
@@ -678,9 +683,10 @@ class OllamaReviewer:
                                          and (module is None or f["module"] == module)), None)})
         return {"verdict": data["verdict"], "summary": data.get("summary", ""), "findings": findings,
                 "checks": checks, "analysis": data.get("analysis", "")[:4000],
-                "input_tokens": res.input_tokens, "output_tokens": res.output_tokens, "cost_usd": 0.0,
+                "input_tokens": res.input_tokens, "output_tokens": res.output_tokens,
+                "cost_usd": None if call.get("cost_microusd") is None else call["cost_microusd"] / 1_000_000,
                 "model": res.model, "llm_call_id": call["id"], "model_digest": call.get("model_digest"),
-                "execution": "real-local"}
+                "execution": call["execution"]}
 
 
 # ------------------------------------------------------------------ generic command reviewer
@@ -798,7 +804,8 @@ def diversity(reviews: list[dict]) -> dict:
     if len(real_providers) >= 2:
         label = f"real multi-provider review ({', '.join(real_providers)})"
     elif real and len(real_models) >= 2:
-        label = (f"REAL local inference: {len(real)} reviewers, {len(real_models)} different models "
+        where = "cloud" if any(r.get("execution") == "real-cloud" for r in real) else "local"
+        label = (f"REAL {where} inference: {len(real)} reviewers, {len(real_models)} different models "
                  f"({', '.join(real_models)}) on ONE provider ({real_providers[0]}); not multi-provider")
     elif real:
         label = f"REAL: {len(real)} reviewer(s), one model on one provider ({real_providers[0]})"

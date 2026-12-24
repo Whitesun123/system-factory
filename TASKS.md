@@ -95,8 +95,8 @@ This label refers to the final pass after M2.1 remediation. The original milesto
 - [x] M6.1 Serve sanitized snapshot, cursor feed and bounded artifacts. Recover after gaps without duplicate actions.
 - [x] M6.2 Build queue, timeline, diff, findings, gate and human actions. Exercise keyboard navigation, stale decisions, narrow layouts and theme switching.
   - Completed 2026-12-24: narrow layouts, light and system themes, side-by-side changes, workflow filters, addresses for findings (D84–D86). Not built: comparing two iterations with each other.
-- [ ] M6.3 Add provider configuration, resource status, rates, cost and evaluation comparisons. Distinguish stale, unavailable, simulated and measured values.
-  - Done: provider and model state, configuration editing (D83), hardware, rates, honest labels, the recorded v1 report. Comparisons of evaluations (M7). Open: cost once a paid provider exists (M8).
+- [x] M6.3 Add provider configuration, resource status, rates, cost and evaluation comparisons. Distinguish stale, unavailable, simulated and measured values.
+  - Done: provider and model state, configuration editing (D83), hardware, rates, honest labels, the recorded v1 report. Comparisons of evaluations (M7). Cost and limits of paid providers (M8.1).
 - [x] M6.5 Activity view as one connected network with a form per model, confirmed model changes and event-only light (D67–D70). Live figures from a real provider: [checked](docs/v2/MODEL_TELEMETRY.md#checked-with-a-live-server).
 - [x] M6.4 Owner's visual and functional review: approved on 2026-12-24. The classic page stays until the owner asks for its removal.
 
@@ -111,7 +111,9 @@ This label refers to the final pass after M2.1 remediation. The original milesto
 ## M8 · Optional after M7
 
 - [ ] M8.1 Qualify each cloud provider independently with destination consent, billing caps and explicit identity.
-- [ ] M8.2 Design and verify feature-specific acceptance, QA ownership and independent oracles before enabling feature coding.
+  - Done: catalog, keys, consent, limits, reservation and identity (D93 to D98), tested with scripted replies. Open: one small paid request for each provider, which needs the owner's key and permission.
+- [x] M8.2 Design and verify feature-specific acceptance, QA ownership and independent oracles before enabling feature coding.
+  - Done: D100 to D102, with scripted models in the container. No real model has built a feature yet.
 
 ## M9 · Desktop release after M6 and M7
 

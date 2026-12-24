@@ -15,12 +15,15 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from . import migrations
 from .redaction import redact, redact_obj
 from .statemachine import IT, ITERATION_OPEN, STEP, WF, IllegalTransition, check_iteration_transition, \
     check_transition
+
+if TYPE_CHECKING:
+    from .ledger import PaidTerms
 
 
 LEASE_TTL_SECONDS = 30.0
@@ -127,6 +130,7 @@ class Store:
         self.path = str(path)
         # Numbered migrations with a verified pre-migration backup (M2.1). Nothing else writes before this succeeds.
         self.migration = migrations.migrate(self.path)
+        self.paid_terms: Callable[[], PaidTerms | None] = lambda: None  # set by the server: its present configuration
         self._claimed: dict[int, Lease] = {}
         self._claimed_lock = threading.Lock()
 
@@ -783,7 +787,8 @@ class Store:
                     c.execute("UPDATE workflows SET kind = ? WHERE id = ?", (kind, wf_id))
                     notes.append(f"kind {kind} restored from the triage output")
                 missing = [s for s in pipelines.get(kind or "", [])[1:] if s[0] not in names]
-                if missing:
+                # a row that has its last step is whole: it was made when the pipeline was shorter
+                if missing and pipelines[kind][-1][0] not in names:
                     self._add_steps(c, wf_id, missing)
                     notes.append("pipeline completed: " + ", ".join(n for n, _ in missing))
             lost = {n: json.loads(s["output"] or "{}") for n, s in done.items() if n not in data}

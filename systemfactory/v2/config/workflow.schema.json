@@ -204,6 +204,12 @@
           "title": "Max Iterations",
           "type": "integer"
         },
+        "max_month_cost_microusd": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Max Month Cost Microusd",
+          "type": "integer"
+        },
         "max_test_runs": {
           "default": 800,
           "exclusiveMinimum": 0,
@@ -281,6 +287,41 @@
         "median_seconds"
       ],
       "title": "Measurement",
+      "type": "object"
+    },
+    "Price": {
+      "additionalProperties": false,
+      "description": "List price for a million tokens in millionths of a US dollar. `source` names the page it was read from: a guess\ndoes not belong here, because admission relies on it.",
+      "properties": {
+        "checked_on": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "title": "Checked On",
+          "type": "string"
+        },
+        "input_microusd": {
+          "exclusiveMinimum": 0,
+          "title": "Input Microusd",
+          "type": "integer"
+        },
+        "output_microusd": {
+          "exclusiveMinimum": 0,
+          "title": "Output Microusd",
+          "type": "integer"
+        },
+        "source": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "input_microusd",
+        "output_microusd",
+        "source",
+        "checked_on"
+      ],
+      "title": "Price",
       "type": "object"
     },
     "Provider": {
@@ -362,6 +403,24 @@
           ],
           "default": null,
           "title": "Unload Idle Seconds"
+        },
+        "vendor": {
+          "anyOf": [
+            {
+              "enum": [
+                "anthropic",
+                "openai",
+                "google",
+                "mistral"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vendor"
         }
       },
       "required": [
@@ -527,6 +586,17 @@
           "title": "Model Id",
           "type": "string"
         },
+        "price": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Price"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "provider_id": {
           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$",
           "title": "Provider Id",
@@ -626,6 +696,14 @@
       ],
       "title": "Mode",
       "type": "string"
+    },
+    "models": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Target"
+      },
+      "title": "Models",
+      "type": "array"
     },
     "profile": {
       "default": "balanced",

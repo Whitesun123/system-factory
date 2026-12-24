@@ -75,12 +75,16 @@ def classify(res: CommandResult, test_rel: str, issue_id: int, example_text: str
     if kind != "mismatch" and in_example_frame:  # raised by the example's own expression, never inside target code
         return Reproduction("inconclusive", f"`{example}` raised {name} without entering the target code", kind,
                             example)
-    if kind == "mismatch" and example_text is not None and not _uses_target(example, example_text):
+    if kind == "mismatch" and example_text is not None and not uses_target(example, example_text):
         return Reproduction("inconclusive", f"`{example}` does not use anything the example imported from the "
                                             "target, so its mismatch says nothing about the target", kind, example)
-    signature = hashlib.sha256(f"{example}\n{kind}".encode()).hexdigest()[:16]
     detail = "returned a different value than the report expects" if kind == "mismatch" else f"raised {name}"
-    return Reproduction("reproduced", f"`{example}` {detail} on the base commit", kind, example, signature)
+    return reproduced(f"`{example}` {detail} on the base commit", kind, example)
+
+
+def reproduced(reason: str, kind: str, example: str) -> Reproduction:
+    signature = hashlib.sha256(f"{example}\n{kind}".encode()).hexdigest()[:16]
+    return Reproduction("reproduced", reason, kind, example, signature)
 
 
 def _imported_names(example_text: str) -> set[str]:
@@ -112,7 +116,7 @@ def _references(node: ast.AST | None, names: set[str]) -> bool:
     return node is not None and any(isinstance(n, ast.Name) and n.id in names for n in ast.walk(node))
 
 
-def _uses_target(example: str, example_text: str) -> bool:
+def uses_target(example: str, example_text: str) -> bool:
     """Whether the failing expression refers to something imported from the target (directly or via a variable
     assigned from it in an earlier example line)."""
     try:

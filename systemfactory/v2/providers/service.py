@@ -23,19 +23,22 @@ from ..resources.watch import watch_request
 from ..routing.ports import ContextPlan
 from .basalt import BasaltAdapter
 from .chat_completions import CompatibleAdapter
+from .cloud import AnthropicAdapter, CloudAdapter
 from .ollama import OllamaAdapter
 from .ports import Capabilities, ChatRequest, Inventory, Lifecycle, Provider
 from .transport import HttpTransport, Transport
 
 ADAPTERS: Mapping[str, Callable[[Endpoint, Transport, str | None], Provider]] = {
     "ollama": OllamaAdapter, "basalt": BasaltAdapter, "openai_compatible": CompatibleAdapter}
+CLOUD_ADAPTERS: Mapping[str, Callable[[Endpoint, Transport, str | None], Provider]] = {
+    "anthropic": AnthropicAdapter, "openai": CloudAdapter, "google": CloudAdapter, "mistral": CloudAdapter}
 
 
 def connect(endpoint: Endpoint, *, environ: Mapping[str, str] | None = None,
             transport: Transport | None = None) -> Provider:
     """The adapter for one configured endpoint. Opens no connection."""
-    adapter = ADAPTERS.get(endpoint.kind)
-    if adapter is None or endpoint.locality != "local":
+    adapter = ADAPTERS.get(endpoint.kind) if endpoint.locality == "local" else CLOUD_ADAPTERS.get(endpoint.vendor or "")
+    if adapter is None:
         raise LookupError(f"provider {endpoint.id}: no verified adapter for kind {endpoint.kind} "
                           f"with {endpoint.locality} locality")
     return adapter(endpoint, transport or HttpTransport(), credential(endpoint, os.environ if environ is None
@@ -77,6 +80,7 @@ def prepare(provider: Provider, target: Target, context: ContextPlan, *, schema:
     limits = resources or Resources()
     manager = manager_for(provider, limits, models) if provider.manages else None
     verify = verifier(target, needs_schema=schema is not None)
+    cloud = provider.execution == "real-cloud"
 
     def identify(timeout: float) -> dict[str, Any]:
         found = provider.discover(timeout=timeout)
@@ -86,7 +90,7 @@ def prepare(provider: Provider, target: Target, context: ContextPlan, *, schema:
             seen = None if found.status == "loading" else verify(found)
         else:
             seen = observed(found, target, needs_schema=schema is not None,
-                            requires_loaded=provider.requires_loaded, must_list=provider.kind == "ollama")
+                            requires_loaded=provider.requires_loaded, must_list=provider.kind == "ollama" or cloud)
         residency[:] = [seen.residency] if seen else []
         return {"digest": seen.model.digest if seen else None, "details": {**planned, "observed": _record(seen)}}
 
@@ -105,8 +109,8 @@ def prepare(provider: Provider, target: Target, context: ContextPlan, *, schema:
     return llm.PreparedCall(
         provider=provider.kind, execution=provider.execution, base_url=provider.base_url, model=target.model_id,
         messages=request.wire_messages(), schema=schema, timeout=provider.timeout,
-        options={"num_ctx": target.context_limit, "num_predict": target.max_output_tokens, "seed": seed,
-                 "temperature": request.temperature},
+        options={"num_ctx": target.context_limit, "num_predict": target.max_output_tokens,
+                 **({} if cloud else {"seed": seed, "temperature": request.temperature})}, price=target.price,
         input_bound=context.input_bound, output_bound=context.output_bound, identify=identify, send=send, admit=admit,
         details=planned, settles=provider.base_url if manager else None, slot_wait=slot_wait(provider),
         done=(lambda: manager.used(target.model_id)) if manager else (lambda: None))

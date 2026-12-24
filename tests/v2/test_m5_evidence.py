@@ -207,9 +207,9 @@ def test_a_tester_without_a_usable_check_blocks_instead_of_being_skipped(ready):
     assert ready.store.get_iterations(row["id"]) == []
 
 
-def test_feature_work_stays_blocked_for_every_project(ready):
+def test_a_feature_without_a_baseline_is_never_coded(ready):
     wf = ready.submit("Add weekly totals", "Please add a new feature that sums the week.", project="timesheet")
     ready.store.merge_data(wf, "triage", {})
     ready.store.update_workflow(wf, kind="feature")
-    with pytest.raises(BlockedError, match="only repairs bugs"):
+    with pytest.raises(BlockedError, match="no acceptance baseline"):
         coding(context(ready, wf, "coding", "coding"))

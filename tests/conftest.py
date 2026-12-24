@@ -6,6 +6,7 @@ from systemfactory.config import Settings
 from systemfactory.execution import DockerExecutionBackend
 from systemfactory.demo import SAMPLES, init_demo_repo
 from systemfactory.orchestrator import Orchestrator, Worker
+from systemfactory.v2.config import keys
 from systemfactory.v2.resources import device, monitor
 from systemfactory.v2.resources.ports import Snapshot
 
@@ -26,6 +27,7 @@ def hermetic_env(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(monitor, "sample", lambda: (Snapshot(datetime.now(timezone.utc), "fixture-gpu", 16000, 12000,
                                                              32000, 16000, "fixture", 0),))
     monkeypatch.setattr(device, "IDLE_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(keys, "_store", keys.MemoryKeyStore())  # never the developer's saved API keys
     monkeypatch.setenv("SF_OLLAMA_URL", "http://127.0.0.1:9")  # closed port: provider is unreachable
 
 

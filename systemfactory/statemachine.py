@@ -91,7 +91,7 @@ PIPELINES: dict[str, list[tuple[str, str]]] = {
     "bug": [("triage", "triage"), ("requirements", "requirements"), ("plan", "architecture"),
             ("workspace", "infra"), ("reproduce", "qa"), *_CODE_TAIL],
     "feature": [("triage", "triage"), ("requirements", "requirements"), ("plan", "architecture"),
-                ("workspace", "infra"), *_CODE_TAIL],
+                ("workspace", "infra"), ("reproduce", "qa"), *_CODE_TAIL],
     "support": [("triage", "triage"), ("support", "support"), ("answer_review", "review"),
                 ("approval", "human")],
 }

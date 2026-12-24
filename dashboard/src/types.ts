@@ -70,7 +70,7 @@ export type ModelFacts = { provider: string; model: string; facts: Record<string
 export interface Run extends RunHead {
   body: string; agents: Agent[]; spans: Span[]; messages: Message[]; events: RunEvent[]; iterations: Iteration[];
   reviews: Review[]; approvals: { decision: string; actor: string; comment: string | null; ts: number }[];
-  cursor: number; diffs: Diff[]; receipts: Receipt[]; decision: Decision | null; length?: number; telemetry?: Reading[];
+  cursor: number; diffs: Diff[]; receipts: Receipt[]; decision: Decision | null; cost?: { microusd: number; limit_microusd: number | null } | null; length?: number; telemetry?: Reading[];
   models?: ModelEvent[]; progress?: Progress[]; facts?: ModelFacts;
 }
 export interface Gpu {
@@ -92,13 +92,21 @@ export interface ChatMessage {
 export interface ConversationHead { id: string; title: string; project: string | null; created_at: number; updated_at: number; messages: number }
 export interface Conversation extends Omit<ConversationHead, "messages"> { attachments: Attachment[]; messages: ChatMessage[] }
 /** One model with its limits, as the operator's file names it. */
-export interface ConfigTarget { id: string; provider: string; model: string; variant: string | null; quantization: string | null; context_limit: number; max_output_tokens: number }
+export interface ConfigTarget { id: string; provider: string; model: string; variant: string | null; quantization: string | null; context_limit: number; max_output_tokens: number; price: Price | null }
+/** Millionths of a US dollar for a million tokens. Null for a local model, which costs nothing. */
+export interface Price { input_microusd: number; output_microusd: number; source: string; checked_on: string }
+export interface CloudVendor {
+  id: string; name: string; endpoint: string; keys_at: string; key: "saved" | "environment" | null; variable: string | null; problem: string | null; enabled: boolean;
+  price_source: string; checked_on: string; models: ConfigTarget[];
+}
+export interface CloudState { keys_unavailable: string | null; spent_month_microusd: number; max_cost_microusd: number; max_month_cost_microusd: number; vendors: CloudVendor[] }
+export interface CloudEdit { vendors: string[]; share_source: boolean; max_cost_microusd: number; max_month_cost_microusd: number }
 interface RoleChoice { role: string; primary: string; fallbacks: { target: string; reasons: string[] }[] }
 export interface Configuration {
   editable: boolean; reason: string | null;
-  config: { sha256: string; profile: string; limits: Record<string, number>; targets: ConfigTarget[]; roles: (RoleChoice & { shortlist: string[] })[] } | null;
+  config: { sha256: string; profile: string; limits: Record<string, number>; targets: ConfigTarget[]; roles: (RoleChoice & { shortlist: string[] })[]; cloud: CloudState } | null;
 }
-export interface ConfigEdit { base_sha256: string; profile: string; limits: Record<string, number>; roles: RoleChoice[] }
+export interface ConfigEdit { base_sha256: string; profile: string; limits: Record<string, number>; roles: RoleChoice[]; cloud: CloudEdit | null }
 export interface ConfigSummary { sha256: string; mode: string; profile: string; problem: string | null; inactive: string[] }
 export interface Session {
   version: string; demo: boolean; configured: boolean; at: number; project: string; config: ConfigSummary | null;

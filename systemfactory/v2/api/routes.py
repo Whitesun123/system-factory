@@ -17,11 +17,12 @@ from pydantic import BaseModel, Field
 from ... import projects
 from ...config import PROJECT_ROOT
 from ...evidence import Sanitizer
+from ...ledger import Ledger
 from ...orchestrator import Orchestrator
 from ...statemachine import IllegalTransition
 from ..activation import activate
 from ..config.edit import ConfigStore
-from ..config.load import ConfigError, digest
+from ..config.load import ConfigError, credential_source, digest
 from ..config.schema import WorkflowConfig
 from ..contracts import Profile
 from ..providers.service import connect
@@ -78,6 +79,7 @@ class RunIn(BaseModel):
     profile: Profile | None = None
     conversation: str | None = None
     throttle_ms: int = Field(default=0, ge=0, le=2000)
+    held_back: str | None = Field(default=None, max_length=10_000)  # makes it a feature; no agent is shown them
 
 
 def install(app: FastAPI, orch: Orchestrator, models: ModelActivity, *, config: ConfigStore, demo: bool = False) -> None:
@@ -150,7 +152,8 @@ def install(app: FastAPI, orch: Orchestrator, models: ModelActivity, *, config: 
         except OSError:
             return {"report": None}
 
-    configuration.install(api, config, _guard)
+    configuration.install(api, config, _guard, Ledger(orch.store))
+    orch.store.paid_terms = config.paid_terms
     evaluations.install(api, orch.settings.data_dir)
     _conversation_routes(api, talks, chat, orch.settings.demo_repo.name)
     app.include_router(api)
@@ -217,9 +220,11 @@ def _start(orch: Orchestrator, talks: Conversations, config: WorkflowConfig | No
         if config is None:
             raise ConfigError("no model configuration is loaded: start the server with --config FILE")
         chosen = config.model_copy(update={"profile": r.profile}) if r.profile else config
-        wf_id = orch.submit(title, body, project=ident, source=source, config=chosen, options=options)
+        wf_id = orch.submit(title, body, project=ident, source=source, config=chosen, options=options,
+                            held_back=r.held_back)
     else:
-        wf_id = orch.submit(title, body, project=ident, source=source, runtime="simulated", options=options)
+        wf_id = orch.submit(title, body, project=ident, source=source, runtime="simulated", options=options,
+                            held_back=r.held_back)
     if r.conversation is not None:
         talks.add_message(r.conversation, "run", title.strip(), workflow_id=wf_id)
     return {"id": wf_id}
@@ -316,7 +321,7 @@ class _Providers:
         return {"config": self.summary(),
                 "management": "automatic" if any(p.manage_models for p in c.providers) else "unavailable",
                 "providers": [{"id": p.id, "kind": p.kind, "locality": p.locality, "endpoint": p.origin + p.api_prefix,
-                               "credential": p.credential_env, "receives_source": p.id in c.data.source_to,
+                               "credential": credential_source(p), "receives_source": p.id in c.data.source_to,
                                "observed": {k: v for k, v in self.seen[p.id].items() if k != "models"}
                                if p.id in self.seen else None} for p in c.providers],
                 "targets": [self._target(a.role, use, t, reasons) for a in c.assignments for use, t, reasons in (

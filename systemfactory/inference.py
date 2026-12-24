@@ -15,6 +15,7 @@ from .llm import (ChatResult, InvalidModelOutput, ModelNotFound, ProviderError, 
 from .v2.config.load import ConfigError, from_snapshot
 from .v2.config.schema import Assignment, Resources, Target, WorkflowConfig
 from .v2.contracts import FallbackReason, Profile
+from .v2.providers.cloud import strict
 from .v2.providers.ports import Message, Provider
 from .v2.providers.service import connect, prepare
 from .v2.resources.device import DeviceSlot
@@ -22,6 +23,9 @@ from .v2.resources.register import RegisterDamaged
 from .v2.routing.context import ContextOverflow, plan
 from .v2.routing.ports import Problem, Route
 from .v2.routing.router import TaskFacts, assess, fallback, select
+
+
+DECLINED = frozenset({"refusal", "schema_enforcement_failed", "content_filter", "error"})
 
 
 class Session(Protocol):
@@ -77,6 +81,8 @@ class TargetSession:
     def ask(self, messages: list[dict], *, schema: dict, purpose: str, seed: int | None = None,
             required: frozenset[int] | None = None) -> tuple[ChatResult, dict]:
         wire = [Message(m["role"], m["content"]) for m in messages]
+        if self.assignment.primary.price is not None:
+            schema = strict(schema)  # as it is sent, so that the reserved price covers it
 
         def problem(target: Target) -> str | None:
             try:
@@ -173,6 +179,9 @@ def coder_session(options: Mapping[str, Any], recorder: Recorder, legacy_model: 
 
 def parse_reply(reply: ChatResult) -> dict:
     """The reply as a JSON object. One that stopped at the output limit is incomplete whatever it parses to."""
-    if reply.raw_meta.get("done_reason") == "length":
+    reason = reply.raw_meta.get("done_reason")
+    if reason == "length":
         raise InvalidModelOutput("the reply was cut off at the output limit")
+    if reason in DECLINED:
+        raise InvalidModelOutput(f"the provider ended the reply early ({reason})")
     return parse_json(reply.content)

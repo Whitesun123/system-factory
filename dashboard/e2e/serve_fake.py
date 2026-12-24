@@ -13,12 +13,13 @@ from systemfactory.v2.evaluation.reviews import run_reviews  # noqa: E402
 from systemfactory.v2.evaluation.suite import load as load_suite  # noqa: E402
 from systemfactory.v2.resources.model_activity import Cells, Progress  # noqa: E402
 from tests.v2.fake_stream import FakeStream  # noqa: E402
+from systemfactory.v2.config import keys  # noqa: E402
 from systemfactory.v2.config.load import load  # noqa: E402
 from tests.v2.m3 import config, target  # noqa: E402
 
 REPLY = ["Use a set:\n\n", "```python\n", "seen = set()\n", "```\n\n", "It keeps ", "each value once. "] + ["More. "] * 40
 if __name__ == "__main__":
-    with FakeStream(REPLY, delay=0.05) as fake:
+    with FakeStream(REPLY, delay=0.05) as fake, keys.using(keys.MemoryKeyStore()):
         content = config(fake.url)
         content["assignments"][0]["alternatives"] = [{"target": target(model_id="small:1b"), "reasons": ["unavailable"]}]
         for _ in range(2):  # two evaluations by the simulated reviewers, for the page that compares them

@@ -13,6 +13,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from . import keys
+from .cloud import vendors
 from .schema import Provider, WorkflowConfig
 
 MAX_CONFIG_BYTES = 1024 * 1024
@@ -84,7 +86,7 @@ def from_snapshot(record: Any) -> WorkflowConfig:
 def credential(provider: Provider, environ: Mapping[str, str]) -> str | None:
     """Resolve a credential reference at the moment of use. The value is never stored, logged or exported."""
     if provider.credential_env is None:
-        return None
+        return _saved_key(provider)
     value = environ.get(provider.credential_env, "")
     if not value:
         raise ConfigError(f"provider {provider.id}: environment variable {provider.credential_env} is not set")
@@ -93,12 +95,31 @@ def credential(provider: Provider, environ: Mapping[str, str]) -> str | None:
     return value
 
 
+def _saved_key(provider: Provider) -> str | None:
+    if provider.vendor is None:
+        return None
+    try:
+        key = keys.current().read(provider.vendor)
+    except keys.KeyStoreError as e:
+        raise ConfigError(f"provider {provider.id}: {e}") from e
+    if key is None:
+        raise ConfigError(f"provider {provider.id}: no API key for {vendors()[provider.vendor].name} is saved")
+    return key
+
+
+def credential_source(provider: Provider) -> str | None:
+    """Where the credential comes from, in words. Never the credential."""
+    if provider.credential_env:
+        return f"from {provider.credential_env}"
+    return "saved key" if provider.vendor else None
+
+
 def summary(config: WorkflowConfig) -> dict[str, Any]:
     """What an operator needs to check before activation. No secret can be in it: the schema has no field for one."""
     return {
         "sha256": digest(config), "mode": config.mode, "profile": config.profile,
         "providers": [{"id": p.id, "kind": p.kind, "locality": p.locality, "endpoint": p.origin + p.api_prefix,
-                       "credential": f"from {p.credential_env}" if p.credential_env else "none",
+                       "credential": credential_source(p) or "none",
                        "receives_source": p.id in config.data.source_to} for p in config.providers],
         "roles": {a.role: {"target": a.primary.label, "context_limit": a.primary.context_limit,
                            "max_output_tokens": a.primary.max_output_tokens,
@@ -107,5 +128,6 @@ def summary(config: WorkflowConfig) -> dict[str, Any]:
                                         for t in a.alternatives],
                            "escalation": [t.label for t in a.escalation.targets] if a.escalation else []}
                   for a in config.assignments},
+        "models": [t.label for t in config.models],
         "limits": config.limits.model_dump(mode="json"),
     }

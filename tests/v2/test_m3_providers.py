@@ -230,6 +230,6 @@ def test_metadata_is_bounded_in_time_and_size(path, error, monkeypatch):
 
 
 def test_no_adapter_is_substituted_for_an_unverified_one():
-    cloud = endpoint("cloud", locality="cloud", origin="https://api.example.invalid")
+    cloud = endpoint("openai_compatible", locality="cloud", origin="https://api.example.invalid")
     with pytest.raises(LookupError, match="no verified adapter"):
         connect(cloud, environ={})

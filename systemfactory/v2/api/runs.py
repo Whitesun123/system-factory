@@ -9,6 +9,7 @@ from typing import Any
 
 from ...evidence import Sanitizer, review_view
 from ...orchestrator import Orchestrator
+from ...ledger import Ledger, limit_microusd
 from ...statemachine import STEP, TRANSITIONS, WF
 from . import checks
 
@@ -65,6 +66,7 @@ def run_view(orch: Orchestrator, wf_id: int) -> dict[str, Any]:
                    "iterations": s.get_iterations(wf_id), "reviews": s.get_reviews(wf_id),
                    "calls": s.get_llm_calls(wf_id), "tools": s.get_tool_calls(wf_id), "tests": s.get_test_runs(wf_id),
                    "approvals": s.get_approvals(wf_id), "ledger": _open_calls(orch, wf_id)}
+        spent = Ledger(s).committed(wf_id).microusd
         evidence = s.get_evidence(wf_id)
     clean = Sanitizer(orch.settings.data_dir)
     spans = _spans(wf, records)
@@ -72,6 +74,7 @@ def run_view(orch: Orchestrator, wf_id: int) -> dict[str, Any]:
            "spans": spans, "messages": _messages(records), "events": _events(records["events"]),
            "iterations": [_iteration(i) for i in records["iterations"]],
            "reviews": [_review(r) for r in records["reviews"]],
+           "cost": {"microusd": spent, "limit_microusd": limit_microusd(wf["budget"].get("max_cost_usd"))} if spent else None,
            "receipts": checks.receipts(evidence, records["tests"], _short),
            "approvals": [{k: a.get(k) for k in ("decision", "actor", "comment", "ts")} for a in records["approvals"]],
            "cursor": records["events"][-1]["id"] if records["events"] else 0}

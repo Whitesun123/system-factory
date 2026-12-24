@@ -189,14 +189,14 @@ test("without a connection nothing can be decided", async ({ page, context }) =>
 
 test("the configuration is changed in two steps and only for later workflows", async ({ page }) => {
   await page.goto(`${LIVE}/app/?mode=live#/configuration`);
-  await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Quality", exact: true }).click();
   await page.getByLabel("Coder: model").selectOption({ label: (await page.getByLabel("Coder: model").locator("option", { hasText: "small:1b" }).textContent())! });
   await page.getByLabel("Max iterations").fill("6");
   await page.getByRole("button", { name: "Check the changes" }).click();
   const will = page.getByRole("region", { name: "What will change" });
   await expect(will.locator("tbody tr")).toHaveCount(4); // profile, model, its fallback, limit
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved. New workflows use it.")).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Max iterations")).toHaveValue("6");
@@ -205,6 +205,47 @@ test("the configuration is changed in two steps and only for later workflows", a
   await expect(page.getByText(/use a whole number from 1/)).toBeVisible();
   await page.goto("/app/?mode=live#/configuration");
   await expect(page.getByText(/No model configuration is loaded/)).toBeVisible();
+});
+
+test("a cloud provider is chosen by its key, with consent and limits", async ({ page }) => {
+  await page.goto(`${LIVE}/app/?mode=live#/configuration`);
+  const cloud = page.getByRole("region", { name: "Cloud models" });
+  await cloud.getByLabel("Mistral: API key").fill("test-key-of-the-browser-test");
+  await cloud.getByRole("button", { name: "Save key for Mistral" }).click();
+  await expect(cloud.getByText("Key saved", { exact: true })).toBeVisible();
+  await cloud.getByLabel("Use Mistral").check();
+  await page.getByLabel("Reviewer B: model").selectOption({ label: "mistral-large-4-0 · mistral · $0.70 in, $2.10 out" });
+  await page.getByRole("button", { name: "Check the changes" }).click();
+  await expect(page.getByText(/needs your consent/)).toBeVisible();
+  await cloud.getByLabel(/Send issue texts, source code/).check();
+  await page.getByRole("button", { name: "Check the changes" }).click();
+  await expect(page.getByRole("region", { name: "What will change" }).getByText("Cloud providers that receive source code")).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved. New workflows use it.")).toBeVisible();
+  await page.reload();
+  await expect(cloud.getByLabel("Use Mistral")).toBeChecked();
+  expect(await page.content()).not.toContain("test-key-of-the-browser-test");
+  await page.getByLabel("Reviewer B: model").selectOption({ index: 0 });
+  await cloud.getByLabel("Use Mistral").uncheck();
+  await page.getByRole("button", { name: "Check the changes" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved. New workflows use it.")).toBeVisible();
+});
+
+test("a feature needs configured models and checks that no agent sees", async ({ page }) => {
+  await page.goto(`${LIVE}/app/?mode=live#/`);
+  const begin = page.getByRole("button", { name: "Start workflow" });
+  await page.getByLabel("Task title").fill("Add a price label");
+  await page.getByLabel("Task description").fill("```\n>>> from shopcart.cart import price_label\n>>> price_label(3)\n'$3.00'\n```");
+  await expect(begin).toBeEnabled();
+  await page.getByLabel("New feature").check();
+  await expect(page.getByText(/A feature needs configured models/)).toBeVisible();
+  await page.getByLabel("Checks that no agent sees").fill("not a check");
+  await expect(begin).toBeDisabled();
+  await page.getByLabel("Models", { exact: true }).selectOption("configured");
+  await begin.click();
+  await expect(page.getByText(/write at least one held-back check/)).toBeVisible();
+  await expect(page.getByLabel("Checks that no agent sees")).toHaveValue("not a check");
 });
 
 test("opening every page asks no model server for anything", async ({ page }) => {

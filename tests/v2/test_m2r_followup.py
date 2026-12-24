@@ -103,8 +103,8 @@ def test_a_legacy_row_with_ollama_reviewers_never_takes_the_hosts_models():
 
 def test_a_variable_handed_to_the_target_counts_as_derived_from_it():
     example = ">>> from shop import add_item\n>>> items = []\n>>> add_item(items, 1)\n>>> len(items)\n1\n"
-    assert reproduction._uses_target("len(items)", example)
-    assert not reproduction._uses_target("len([])", example)
+    assert reproduction.uses_target("len(items)", example)
+    assert not reproduction.uses_target("len([])", example)
 
 
 # ---------------------------------------------------------------- correctness: Git effects and recovery

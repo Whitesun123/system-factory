@@ -20,7 +20,7 @@ from . import loop
 from .context import BlockedError, StepContext, TransientError
 from .inference import parse_reply, stored_config, target_session
 from .ledger import BudgetRefused
-from .llm import NEEDS_HUMAN, InvalidModelOutput, ProviderError
+from .llm import NEEDS_HUMAN, NO_REPLY, InvalidModelOutput, ProviderError
 from .requirements_index import Requirement
 from .reviewers import function_inventory, validate_check
 from .v2.agents.ports import Check, Plan
@@ -238,7 +238,7 @@ def ask(ctx: StepContext, role: str, system: str, brief: str, schema: dict,
         if signature in refused:
             raise BlockedError(f"Escalated: the {role} repeated a refused proposal ({problems[0]}).")
         refused.add(signature)
-        messages += [{"role": "assistant", "content": reply.content},
+        messages += [{"role": "assistant", "content": reply.content or NO_REPLY},
                      {"role": "user", "content": "Refused:\n- " + "\n- ".join(problems) + "\nSend a corrected proposal."}]
     raise BlockedError(f"Escalated: the {role} made no acceptable proposal in {MAX_TURNS} attempts; the last was refused "
                        f"because: {'; '.join(problems)}")

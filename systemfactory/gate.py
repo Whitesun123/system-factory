@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import time
 
-from . import receipts
+from . import feature, receipts
 from . import reviewers as reviewers_mod
 from .context import PermanentError, StepContext
 from .ledger import Ledger, overruns
 from .role_support import accumulated_probes, pytest_summary, scan_diff
 
 # ------------------------------------------------------------------ quality gate
-CRITERIA_CHECKS = [("fails on the base", "repro_fails_on_base"), ("passes after", "repro_passes"),
+CRITERIA_CHECKS = [("examples fail on the base", "repro_fails_on_base"), ("same examples pass after", "repro_passes"),
+                   ("held back from every agent", "held_back"), ("fails on the base", "repro_fails_on_base"), ("passes after", "repro_passes"),
                    ("suite still passes", "suite_passes"), ("source files named in the plan", "scope"),
                    ("security", "security"), ("human approves", "human_approval")]
 
@@ -28,6 +29,16 @@ def _base_failure_check(ctx: StepContext, repro: dict, test_rel: str) -> tuple[b
         return False, f"{test_rel} at HEAD differs from the checkpoint {repro['commit'][:10]} that failed on base"
     return True, f"{record['node']} failed on base ({record['failure_kind']}) and is unchanged since checkpoint " \
                  f"{repro['commit'][:10]}"
+
+
+def _held_back_check(ctx: StepContext) -> tuple[bool, str]:
+    """The person's own checks. Their results go to the evidence and to the person, never back to an agent."""
+    results = feature.run(feature.from_records(ctx.data["feature"]["held_back"]), ctx.worktree, ctx.backend,
+                          require_container=bool(ctx.wf["options"].get("require_isolation")), check_stop=ctx.check_stop)
+    ctx.charge(test_runs=len(results))
+    ctx.evidence("checks", "Held-back checks on the final candidate", feature.render(results), results=results)
+    passed = sum(r["passed"] is True for r in results)
+    return bool(results) and passed == len(results), f"{passed}/{len(results)} checks that no agent was shown pass"
 
 
 def quality_gate(ctx: StepContext) -> dict:
@@ -50,6 +61,7 @@ def quality_gate(ctx: StepContext) -> dict:
     results = [r.state == "passed" for r in replayed]
     probe_results, proposed_results = results[:len(probes)], results[len(probes):]
     inspected = set((final.get("feedback") or {}).get("inspected_reviews", {})) & {r["reviewer"] for r in final_reviews}
+    held_back = _held_back_check(ctx) if data.get("feature") else None
     sec = scan_diff(ctx, f"{data['reproduce']['commit']}..HEAD")
     budget = wf["budget"]
     # the accounting view admission uses (review H7), including the loop-time limit over the loop's own span
@@ -63,6 +75,7 @@ def quality_gate(ctx: StepContext) -> dict:
         "review_probes": (all(probe_results), f"{sum(probe_results)}/{len(probes)} probes from review feedback pass"),
         **({"proposed_checks": (all(proposed_results), f"{sum(proposed_results)}/{len(proposed)} further checks of the "
                                                        "tester pass")} if proposed else {}),
+        **({"held_back": held_back} if held_back else {}),
         "scope": (not any(f["rule"] in ("tests-modified", "out-of-scope") for f in sec["findings"]),
                   f"changed files: {', '.join(sec['files_changed'])}"),
         "security": (sec["passed"], f"{len(sec['findings'])} scanner finding(s), none high" if sec["passed"]

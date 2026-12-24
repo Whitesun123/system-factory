@@ -83,6 +83,8 @@ def _rank(targets: tuple[Target, ...], profile: Profile,
             pool, note = suited, f"suited to {complexity} complexity; "
     if len(pool) == 1:
         return pool, f"the only candidate {note.removesuffix('; ')}"
+    if profile == "economy" and all(t.price for t in pool):
+        return tuple(sorted(pool, key=_highest_cost)), f"{note}economy ranks by the most a full request can cost"
     common = _comparable(pool, complexity)
     if common is None:
         return pool, (f"{note}configured order: no suite measured every candidate at {complexity} complexity "
@@ -96,6 +98,10 @@ def _rank(targets: tuple[Target, ...], profile: Profile,
     return ordered, f"{note}{profile} ranks by {aim} in suite {suite}{swap}"
 
 
+def _highest_cost(t: Target) -> int:
+    return t.price.cost(t.context_limit - t.max_output_tokens, t.max_output_tokens) if t.price else 0
+
+
 def _loads(targets: tuple[Target, ...],
            loaded: Collection[tuple[str, str]] | None) -> dict[tuple[str, str, str | None, str | None], float] | None:
     """Seconds until each could start, or None: a load time that is missing for one is not guessed for any."""
@@ -107,7 +113,7 @@ def _loads(targets: tuple[Target, ...],
 
 
 def _score(m: Measurement, profile: Profile, load: float) -> tuple[Fraction | float, ...]:
-    # money is not a factor: every target that can be activated is local and free of charge
+    # money is not a factor here: local targets are free, and `economy` ranks paid ones by price before it comes to this
     if profile == "quality":
         return -Fraction(m.correct, m.cases), Fraction(m.false_approvals, m.cases), m.median_seconds + load
     return (m.median_seconds + load,)

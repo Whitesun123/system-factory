@@ -106,7 +106,7 @@ def demo_run() -> dict[str, Any]:
             "step": "approval", "execution": "none", "profile": "balanced", "labels": ["synthetic"], "actions": [],
             "created_at": 0.0, "started_at": 0.4, "finished_at": 71.2, "updated_at": 71.2, "length": LENGTH,
             "error": None, "budget": {"max_iterations": 4, "max_llm_tokens": 600_000, "max_wall_seconds": 900},
-            "usage": {"llm_tokens": sum(c[6] + c[7] for c in CALLS), "test_runs": len(TESTS), "cost_usd": 0.0},
+            "usage": {"llm_tokens": sum(c[6] + c[7] for c in CALLS), "test_runs": len(TESTS), "cost_usd": 0.0}, "cost": None,
             "agents": _agents(), "spans": _spans(), "cursor": len(EVENTS), "approvals": [],
             "messages": [{"id": f"d{i}", "from": m[0], "to": m[1], "at": m[2], "kind": m[3], "label": m[4]}
                          for i, m in enumerate(MESSAGES)],

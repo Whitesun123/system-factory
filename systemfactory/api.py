@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
@@ -89,6 +90,12 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True,
     idle = IdleUnloader(config, orch.models)
     status_cache: dict = {}
     allowed_hosts = LOCAL_HOSTS | {h.strip().lower() for h in os.environ.get("SF_ALLOWED_HOSTS", "").split(",") if h.strip()}
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(_: Request, e: RequestValidationError):
+        """What is wrong and where, without the refused input: it may hold an API key."""
+        return JSONResponse({"detail": [{k: v for k, v in x.items() if k in ("loc", "msg", "type")} for x in e.errors()]},
+                            status_code=422)
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):

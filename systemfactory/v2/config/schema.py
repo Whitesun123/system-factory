@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveFloat, PositiveInt, model_validator
 
 from ..contracts import Complexity, EscalationTrigger, FallbackReason, MeasuredFootprint, Observation, Profile, Role
+from .cloud import Vendor, vendors
 
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")]
 Origin = Annotated[str, Field(pattern=r"^https?://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[0-9]{1,5})?$")]
@@ -21,6 +22,7 @@ class SettingsModel(BaseModel):
 class Provider(SettingsModel):
     id: Identifier
     kind: Literal["ollama", "basalt", "openai_compatible", "cloud"]
+    vendor: Vendor | None = None  # for kind cloud: which provider of the catalog
     locality: Literal["local", "cloud"]
     origin: Origin
     api_prefix: str = Field(default="", pattern=r"^(/[A-Za-z0-9_-]+)*$")
@@ -66,7 +68,34 @@ class Provider(SettingsModel):
             raise ValueError("unload_idle_seconds needs manage_models")
         if self.manage_models and self.locality == "local" and self.scope != "loopback":
             raise ValueError("manage_models needs a server on this machine: the memory check reads this machine's GPU")
+        self._check_vendor()
         return self
+
+    def _check_vendor(self) -> None:
+        if (self.kind == "cloud") != (self.vendor is not None):
+            raise ValueError("a cloud provider names its vendor, and only a cloud provider does")
+        if self.vendor is not None:
+            known = vendors()[self.vendor]
+            if (self.origin, self.api_prefix) != (known.origin, known.api_prefix):
+                raise ValueError(f"the address of {known.name} is {known.origin}{known.api_prefix}; a key is never sent "
+                                 "anywhere else")
+
+
+class Price(SettingsModel):
+    """List price for a million tokens in millionths of a US dollar. `source` names the page it was read from: a guess
+    does not belong here, because admission relies on it."""
+    input_microusd: PositiveInt
+    output_microusd: PositiveInt
+    source: str = Field(min_length=1, max_length=200)
+    checked_on: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+    def cost(self, input_tokens: int, output_tokens: int) -> int:
+        """Rounded up once, in whole numbers. Tokens that the provider read from a cache count at the full price."""
+        return -(-(input_tokens * self.input_microusd + output_tokens * self.output_microusd) // 1_000_000)
+
+    @property
+    def version(self) -> str:
+        return f"{self.checked_on}:{self.input_microusd}/{self.output_microusd}"
 
 
 class Footprint(SettingsModel):
@@ -116,6 +145,7 @@ class Target(SettingsModel):
     load_seconds: PositiveFloat | None = Field(default=None, allow_inf_nan=False)
     suits: tuple[Complexity, ...] = Field(default=("low", "medium", "high"), min_length=1)
     measurements: tuple[Measurement, ...] = ()
+    price: Price | None = None  # required for a cloud provider, absent for a local one
 
     @property
     def key(self) -> tuple[str, str, str | None, str | None]:
@@ -179,6 +209,7 @@ class Limits(SettingsModel):
     max_coder_turns: PositiveInt = 6
     max_tokens: PositiveInt = 600_000
     max_cost_microusd: NonNegativeInt = 0
+    max_month_cost_microusd: NonNegativeInt = 0  # of all workflows together, in one calendar month (UTC)
     stall_window: PositiveInt = 2
 
 
@@ -196,6 +227,7 @@ class WorkflowConfig(SettingsModel):
     execution: Literal["docker"] = "docker"
     providers: tuple[Provider, ...] = ()
     assignments: tuple[Assignment, ...] = ()
+    models: tuple[Target, ...] = ()  # may be chosen for a role, but no role uses them now
     data: DataPolicy = Field(default_factory=DataPolicy)
     limits: Limits = Field(default_factory=Limits)
     resources: Resources = Field(default_factory=Resources)
@@ -212,12 +244,23 @@ class WorkflowConfig(SettingsModel):
             raise ValueError("simulation cannot enable inference")
         if self.mode == "real" and not {"coder", "reviewer_a", "reviewer_b"} <= roles:
             raise ValueError("real mode requires a coder and two reviewer assignments")
-        if self.allow_paid and not self.limits.max_cost_microusd:
-            raise ValueError("paid access requires a positive cost limit")
+        if self.allow_paid and not (self.limits.max_cost_microusd and self.limits.max_month_cost_microusd):
+            raise ValueError("paid access requires a positive cost limit for one workflow and for a month")
         self._check_providers(providers)
         for assignment in self.assignments:
             self._check_assignment(assignment, providers)
+        for target in (*(t for a in self.assignments for t in a.targets), *self.models):
+            self._check_price(target, providers)
         return self
+
+    def _check_price(self, target: Target, providers: dict[str, Provider]) -> None:
+        provider = providers.get(target.provider_id)
+        if provider is None:
+            raise ValueError(f"model {target.model_id} names an unknown provider")
+        if provider.locality == "cloud" and target.price is None:
+            raise ValueError(f"{target.label}: a cloud model needs its price, or no cost limit could hold")
+        if provider.locality == "local" and target.price is not None:
+            raise ValueError(f"{target.label}: a local model has no price")
 
     def _check_providers(self, providers: dict[str, Provider]) -> None:
         if len({(p.origin.lower(), p.api_prefix) for p in self.providers}) != len(self.providers):

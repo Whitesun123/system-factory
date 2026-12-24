@@ -146,6 +146,9 @@ class Chat:
         target = self.target(role)
         assert self.config is not None
         endpoint = next(p for p in self.config.providers if p.id == target.provider_id)
+        if endpoint.locality != "local":
+            raise ConfigError(f"{target.model_id} is a paid cloud model. Chat has no spending limit yet, so it uses local "
+                              "models only; choose a role with a local model")
         adapter = connect(endpoint)
         if not isinstance(adapter, HttpAdapter):
             raise ConfigError(f"provider {endpoint.id} cannot stream")

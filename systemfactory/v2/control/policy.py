@@ -19,7 +19,7 @@ Rules (see docs/v2/DECISIONS.md D03, D04 and D14):
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal, cast, get_args
 from urllib.parse import urlsplit
 
@@ -105,6 +105,7 @@ class Request:
     min_reviewers: int
     builtin_fixture: bool
     declared_trust: str | None = None
+    cloud_roles: frozenset[str] = frozenset()  # by the configuration: these model roles are asked in the cloud
     inactive: tuple[str, ...] = ()  # configured features this release does not act on, and models that propose: labels
 
 
@@ -120,6 +121,7 @@ def resolve(request: Request, classify_reviewer: Callable[[str], str | None]) ->
 
     coder = _coder(mode, str(merged.get("coder", "simulated-repair")), models)
     reviewers, top_up = _reviewers(mode, request, merged, classify_reviewer, models)
+    coder, reviewers = _located(coder, request.cloud_roles), tuple(_located(r, request.cloud_roles) for r in reviewers)
     real_roles = [r.adapter for r in (coder, *reviewers) if r.execution != "simulated"]
     trust, basis = _trust(request, real_roles)
     backend, isolation = _execution(trust, req, request.defaults, request.host_execution)
@@ -130,6 +132,11 @@ def resolve(request: Request, classify_reviewer: Callable[[str], str | None]) ->
     labels = (*_labels(merged, request.declared_trust), *request.inactive)
     return EffectivePolicy(request.runtime, effective_mode, coder, reviewers, top_up, trust, basis, backend,
                            isolation, labels, (merged.get("v2") or {}).get("sha256"))
+
+
+def _located(role: RoleAssignment, cloud: frozenset[str]) -> RoleAssignment:
+    key = "coder" if role.role == "coder" else REVIEWER_MODEL_KEY.get(role.adapter)
+    return replace(role, execution="real-cloud") if role.execution == "real-local" and key in cloud else role
 
 
 def _check_adapters(runtime: str, coder: RoleAssignment, reviewers: tuple[RoleAssignment, ...]) -> None:

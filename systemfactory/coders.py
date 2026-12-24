@@ -19,11 +19,11 @@ import ast
 import json
 import time
 
-from . import loop, proposals
+from . import feature, loop, proposals
 from .context import BlockedError, StepContext, TransientError, role_snapshot
 from .ledger import BudgetRefused
 from .inference import Session, coder_session, parse_reply
-from .llm import NEEDS_HUMAN, ChatResult, InvalidModelOutput, OllamaClient, ProviderError, Recorder
+from .llm import NEEDS_HUMAN, NO_REPLY, ChatResult, InvalidModelOutput, OllamaClient, ProviderError, Recorder
 from .statemachine import IT
 from .v2.config.load import ConfigError
 from .v2.routing.context import ContextOverflow
@@ -84,7 +84,7 @@ def build_prompt(ctx: StepContext, n: int, prev: dict | None, fb: dict, strategy
     parts = [f"# Issue #{wf['issue_id']}: {wf['issue_title']}\n\n{wf['issue_body']}",
              "# Acceptance criteria\n" + "\n".join(f"- {c}" for c in data["requirements"].get("acceptance_criteria", [])),
              "# Files you may edit (current workspace content)\n" + "\n\n".join(_fence(f, ws.read_text(f)) for f in targets),
-             "# Reproduction test (must pass after your change; you may not edit it)\n" + _fence(test_rel, ws.read_text(test_rel))]
+             ("# Acceptance test" if wf["kind"] == "feature" else "# Reproduction test") + " (must pass after your change; you may not edit it)\n" + _fence(test_rel, ws.read_text(test_rel))]
     if base_fail:
         parts.append(f"Its output on the original code (exit {base_fail['exit_code']}):\n```\n{base_fail['output_tail'][-1500:]}\n```")
     if prev is not None and use_feedback:
@@ -169,7 +169,7 @@ class _Attempt:
                 continue
             res, call = reply
             self.call_id, self.started = call["id"], time.time()
-            self.messages.append({"role": "assistant", "content": res.content})
+            self.messages.append({"role": "assistant", "content": res.content or NO_REPLY})
             try:
                 act = parse_reply(res)
             except InvalidModelOutput as e:
@@ -336,7 +336,8 @@ def run(ctx: StepContext, *, n: int, prev: dict | None, fb: dict, strategy: str,
             if it["n"] < n and it.get("commit") and it["fingerprint"] in rejected:
                 rejected_diffs.append((it["n"], ctx.git.out(ctx.worktree, "diff", checkpoint, it["commit"], "--", *targets)))
     attempt = _Attempt(ctx, session, rec, n, rejected, max_turns, [
-        {"role": "system", "content": SYSTEM.replace("{targets}", ", ".join(targets))},
+        {"role": "system", "content": SYSTEM.replace("{targets}", ", ".join(targets))
+         + (feature.CODER_NOTE if wf["kind"] == "feature" else "")},
         {"role": "user", "content": build_prompt(ctx, n, prev, fb, strategy, probes, rejected_diffs, use_feedback)}])
     attempt.run()
     if attempt.accepted is None:

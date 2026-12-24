@@ -297,12 +297,11 @@ def test_a_failed_load_is_reported_and_the_next_model_still_loads(basalt):
 def test_an_interrupted_load_is_followed_to_its_end_by_the_next_call(basalt, reason):
     basalt.load_seconds = 4.0  # longer than an abandoned sender is waited for
     desk = Desk(basalt)
-    began = time.monotonic()
 
-    def stop() -> None:
-        if reason == "cancelled" and time.monotonic() - began > 0.3:
+    def stop() -> None:  # once the server has begun, however busy this machine is
+        if reason == "cancelled" and basalt.loading:
             raise Cancelled("stop")
-        if reason == "stopped" and time.monotonic() - began > 0.3:  # as chat and the idle unloader stop
+        if reason == "stopped" and basalt.loading:  # as chat and the idle unloader stop
             raise llm.ProviderError("stopped while waiting", sent=False)
 
     with pytest.raises((Cancelled, llm.ProviderError)):

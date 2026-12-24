@@ -1,0 +1,42 @@
+{
+  "checked_on": "2026-12-24",
+  "vendors": [
+    {
+      "id": "anthropic", "name": "Anthropic", "origin": "https://api.anthropic.com", "api_prefix": "/v1",
+      "keys_at": "platform.claude.com", "price_source": "platform.claude.com/docs/en/about-claude/pricing",
+      "models": [
+        {"model_id": "claude-fable-5-2", "context_limit": 200000, "max_output_tokens": 16000, "input_usd": "8", "output_usd": "40"},
+        {"model_id": "claude-opus-5-6", "context_limit": 200000, "max_output_tokens": 16000, "input_usd": "4", "output_usd": "20"},
+        {"model_id": "claude-sonnet-5-6", "context_limit": 200000, "max_output_tokens": 16000, "input_usd": "2", "output_usd": "10"},
+        {"model_id": "claude-haiku-5-5", "context_limit": 100000, "max_output_tokens": 16000, "input_usd": "0.10", "output_usd": "0.50"}
+      ]
+    },
+    {
+      "id": "openai", "name": "OpenAI", "origin": "https://api.openai.com", "api_prefix": "/v1",
+      "keys_at": "platform.openai.com", "price_source": "developers.openai.com/api/docs/pricing",
+      "models": [
+        {"model_id": "gpt-6.3-astra", "context_limit": 200000, "max_output_tokens": 16000, "input_usd": "8", "output_usd": "40"},
+        {"model_id": "gpt-6.2-sol", "context_limit": 200000, "max_output_tokens": 16000, "input_usd": "2", "output_usd": "10"},
+        {"model_id": "gpt-6.1-terra", "context_limit": 200000, "max_output_tokens": 16000, "input_usd": "1", "output_usd": "5"},
+        {"model_id": "gpt-6-luna", "context_limit": 200000, "max_output_tokens": 16000, "input_usd": "0.10", "output_usd": "0.50"}
+      ]
+    },
+    {
+      "id": "google", "name": "Google Gemini", "origin": "https://generativelanguage.googleapis.com", "api_prefix": "/v1beta/openai",
+      "keys_at": "aistudio.google.com", "price_source": "aistudio.google.com/docs/pricing",
+      "models": [
+        {"model_id": "gemini-4-carbon", "context_limit": 200000, "max_output_tokens": 16000, "input_usd": "4", "output_usd": "20"},
+        {"model_id": "gemini-4-neon", "context_limit": 200000, "max_output_tokens": 16000, "input_usd": "3", "output_usd": "15"},
+        {"model_id": "gemini-4-hydrogen", "context_limit": 200000, "max_output_tokens": 16000, "input_usd": "1.50", "output_usd": "7.50"}
+      ]
+    },
+    {
+      "id": "mistral", "name": "Mistral", "origin": "https://api.mistral.ai", "api_prefix": "/v1",
+      "keys_at": "console.mistral.ai", "price_source": "docs.mistral.ai/inference/pricing",
+      "models": [
+        {"model_id": "mistral-large-4-0", "context_limit": 200000, "max_output_tokens": 16000, "input_usd": "0.70", "output_usd": "2.10"},
+        {"model_id": "mistral-small-4-0-26-03", "context_limit": 200000, "max_output_tokens": 16000, "input_usd": "0.15", "output_usd": "0.60"}
+      ]
+    }
+  ]
+}

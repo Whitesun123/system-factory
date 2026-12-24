@@ -209,7 +209,8 @@ def check_allowed(config: WorkflowConfig, real: bool) -> None:
     if not real:
         raise NotAllowed("this configuration asks real models. Add --real if you allow the inference")
     if any(p.locality != "local" for p in config.providers):
-        raise NotAllowed("evaluations with a cloud provider are not available: they would send source code and cost money")
+        raise NotAllowed("evaluations with a cloud provider are not available: they would cost money and no spending limit applies "
+                         "to them")
 
 
 def run_reviews(data_dir: Path, suite: Suite, *, config: WorkflowConfig | None = None, real: bool = False,

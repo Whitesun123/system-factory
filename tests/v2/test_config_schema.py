@@ -83,7 +83,7 @@ def _mutate(path: str, value: Any) -> dict:
     (_mutate("assignments.0.primary.max_output_tokens", 8192), "room for input"),
     (_mutate("assignments.0.primary.provider_id", "missing"), "unknown primary provider"),
     (_mutate("providers.0.locality", "cloud"), "cloud endpoints require permission"),
-    (_mutate("providers.0.kind", "cloud"), "cloud adapter requires cloud locality"),
+    (_mutate("providers.0.kind", "cloud"), "names its vendor"),
     (_mutate("assignments.0.alternatives", [{"target": _target(),
                                              "reasons": ["unavailable"]}]), "duplicate fallback"),
     (_mutate("assignments.0.alternatives", [{"target": _target("nope", "b"),
@@ -119,19 +119,22 @@ def test_unknown_fields_are_rejected_everywhere():
 
 
 def test_cloud_requires_https_and_explicit_permission():
-    cloud = {"id": "remote", "kind": "cloud", "locality": "cloud", "origin": "https://api.example.invalid",
-             "credential_env": "REMOTE_KEY"}
+    cloud = {"id": "remote", "kind": "cloud", "locality": "cloud", "vendor": "anthropic",
+             "origin": "https://api.anthropic.com", "api_prefix": "/v1", "credential_env": "REMOTE_KEY"}
     with pytest.raises(ValidationError, match="require permission"):
         _parse(_real(providers=[*_real()["providers"], cloud]))
+    with pytest.raises(ValidationError, match="a key is never sent anywhere else"):
+        _parse(_real(providers=[*_real()["providers"], {**cloud, "origin": "http://api.anthropic.com"}], allow_cloud=True))
+    compatible = {k: v for k, v in cloud.items() if k != "vendor"} | {"kind": "openai_compatible",
+                                                                      "origin": "http://api.example.invalid"}
     with pytest.raises(ValidationError, match="require permission"):
-        _parse(_real(providers=[*_real()["providers"], {**cloud, "origin": "http://api.example.invalid"}],
-                     allow_cloud=True))
+        _parse(_real(providers=[*_real()["providers"], compatible], allow_cloud=True))
     assert _parse(_real(providers=[*_real()["providers"], cloud], allow_cloud=True)).allow_cloud
 
 
 def test_fallback_cannot_change_locality():
     cfg = _real(allow_cloud=True, providers=[*_real()["providers"], {
-        "id": "remote", "kind": "cloud", "locality": "cloud", "origin": "https://api.example.invalid"}])
+        "id": "remote", "kind": "openai_compatible", "locality": "cloud", "origin": "https://api.example.invalid"}])
     cfg = copy.deepcopy(cfg)
     cfg["assignments"][0]["alternatives"] = [{"target": _target("remote", "m"),
                                               "reasons": ["unavailable"]}]

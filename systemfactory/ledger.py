@@ -27,6 +27,7 @@ import json
 import sqlite3
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 from typing import Any, Literal
 
@@ -123,6 +124,16 @@ def _committed(c: sqlite3.Connection, wf_id: int) -> Committed:
     return Committed(tokens, micro, held)
 
 
+def _month_start(now: float) -> float:
+    return datetime.fromtimestamp(now, timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def month_microusd_in(c: sqlite3.Connection, now: float) -> int:
+    """What all workflows together have spent or reserved in this calendar month (UTC)."""
+    return sum(entry_microusd(r) for r in c.execute(
+        "SELECT * FROM ledger WHERE created_at >= ? AND (reserved_microusd > 0 OR cost_microusd > 0)", (_month_start(now),)))
+
+
 def overruns(store: Store, wf_id: int, budget: dict, *, loop_started_at: float | None = None,
              now: float | None = None) -> list[str]:
     """Every hard limit the workflow has gone past, from the one accounting view admission uses (review H7). Spending
@@ -141,6 +152,23 @@ def overruns(store: Store, wf_id: int, budget: dict, *, loop_started_at: float |
     return out
 
 
+def _check_month(c: sqlite3.Connection, microusd: int, limit: int | None) -> None:
+    if not microusd or limit is None:
+        return
+    spent = month_microusd_in(c, time.time())
+    if spent + microusd > limit:
+        raise BudgetRefused(f"monthly limit: {spent} micro-USD spent or reserved by all workflows + {microusd} reserved "
+                            f"would exceed {limit}; nothing was sent")
+
+
+@dataclass(frozen=True, slots=True)
+class PaidTerms:
+    """What the person who runs the server allows now. Together with a workflow's own terms the stricter one counts."""
+    providers: frozenset[str]
+    max_cost_microusd: int
+    max_month_cost_microusd: int
+
+
 class Ledger:
     def __init__(self, store: Store):
         self.store = store
@@ -148,6 +176,10 @@ class Ledger:
     def committed(self, wf_id: int) -> Committed:
         with self.store._conn() as c:
             return _committed(c, wf_id)
+
+    def month_microusd(self) -> int:
+        with self.store._conn() as c:
+            return month_microusd_in(c, time.time())
 
     def entries(self, wf_id: int) -> list[dict]:
         with self.store._conn() as c:
@@ -195,12 +227,18 @@ class Ledger:
             budget = json.loads(c.execute("SELECT budget FROM workflows WHERE id = ?", (wf_id,)).fetchone()["budget"])
             now = _committed(c, wf_id)
             max_tokens, max_micro = budget.get("max_llm_tokens"), limit_microusd(budget.get("max_cost_usd"))
+            max_month, terms = limit_microusd(budget.get("max_month_cost_usd")), self.store.paid_terms()
+            if microusd and terms is not None:
+                max_micro = min(terms.max_cost_microusd, max_micro if max_micro is not None else terms.max_cost_microusd)
+                max_month = min(terms.max_month_cost_microusd,
+                                max_month if max_month is not None else terms.max_month_cost_microusd)
             if max_tokens is not None and now.tokens + tokens > max_tokens:
                 raise BudgetRefused(f"llm_tokens: {now.tokens} committed + {tokens} reserved for this call would "
                                     f"exceed {max_tokens}; nothing was sent")
             if max_micro is not None and now.microusd + microusd > max_micro:
                 raise BudgetRefused(f"cost_usd: {now.microusd} micro-USD committed + {microusd} reserved would "
                                     f"exceed {max_micro}; nothing was sent")
+            _check_month(c, microusd, max_month)
             c.execute("INSERT INTO ledger(call_id, workflow_id, step, role, attempt_id, lease_generation, status,"
                       " reserved_tokens, reserved_microusd, rate_version, created_at, reserved_input_tokens,"
                       " reserved_output_tokens, request_sha256, attempt_row, note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,"

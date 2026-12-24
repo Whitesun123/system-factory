@@ -22,11 +22,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import artifact as artifact_mod
-from . import gitops, projects
+from . import feature, gitops, projects
 from . import reviewers as reviewers_mod
 from . import worktrees
 from .config import Settings
 from .context import BlockedError, PermanentError, StepContext, TransientError
+from .role_support import extract_example
 from .roles import ROLES
 from .sandbox import Cancelled, Git, StepTimeout
 from .statemachine import IT, ITERATION_OPEN, LOOP_STEPS, PIPELINES, STEP, WF, IllegalTransition
@@ -72,7 +73,8 @@ class Orchestrator:
     # ------------------------------------------------------------------ intake
     def submit(self, title: str, body: str, *, repo: Path | str | None = None, project: str | None = None,
                source: str = "manual", options: dict | None = None, budget: dict | None = None,
-               runtime: str | None = None, trust: str | None = None, config: WorkflowConfig | None = None) -> int:
+               runtime: str | None = None, trust: str | None = None, config: WorkflowConfig | None = None,
+               held_back: str | None = None) -> int:
         """Validate the effective policy, then create the workflow. Raises ValueError before creating anything.
 
         `trust="trusted-fixture"` is a Python-only declaration for test doubles and fixtures: it permits the
@@ -84,6 +86,8 @@ class Orchestrator:
 
         `project` names a registered project (default: the first one). Its work starts from the reviewed base commit.
         `repo` is for Python callers with a repository of their own.
+
+        `held_back` makes this a feature: checks written by the person who starts it, which no agent is shown.
         """
         if repo and project:
             raise ValueError("name a registered project or a repository, not both")
@@ -107,6 +111,7 @@ class Orchestrator:
             raise ValueError(f"target repository not initialised: {repo} (run `python -m systemfactory init-demo`)")
         if not title.strip():
             raise ValueError("issue title is required")
+        wanted = self._feature(body, held_back) if held_back is not None else {}
         unsafe = worktrees.unsafe_repo_config(self.git, repo)
         if unsafe:
             raise ValueError(f"target repository has Git configuration that can run host programs or is not "
@@ -120,7 +125,12 @@ class Orchestrator:
             host_reviewers=tuple(self.settings.reviewers), host_execution=self.settings.execution,
             min_reviewers=self.settings.min_reviewers, declared_trust=trust,
             builtin_fixture=self._is_builtin_fixture(registered, body),
-            inactive=(*activation.inactive, *activation.proposers) if activation else ()), reviewers_mod.execution_of)
+            cloud_roles=activation.cloud_roles if activation else frozenset(),
+            inactive=(*activation.inactive, *activation.proposers,
+                      *(f"cloud:{r}" for r in sorted(activation.cloud_roles))) if activation else ()), reviewers_mod.execution_of)
+        if wanted and policy.coder.execution == "simulated":
+            raise ValueError("a feature needs a coding model: the simulated repair can only change existing code. Use a "
+                             "configuration with a coder")
         options = policy.apply(policy_mod.merge_options(defaults, requested))
         record = options["policy"]
         note = (f"Effective policy: mode={record['mode']}, coder={record['coder']['adapter']} "
@@ -135,8 +145,21 @@ class Orchestrator:
                                           {**self.settings.default_budget, **(budget or {})},
                                           steps=[PIPELINES["bug"][0]], data={"provenance": source_provenance(),
                                                                              "project": registered.record() if registered
-                                                                             else None},
+                                                                             else None, **wanted},
                                           note=(note, record))
+
+    @staticmethod
+    def _feature(body: str, held_back: str) -> dict:
+        example = extract_example(body)
+        if not example:
+            raise ValueError("a feature needs acceptance examples in its description: a ``` block with `>>>` calls and "
+                             "their results")
+        checks = feature.parse(held_back)
+        unknown = feature.unknown_imports(checks, example)
+        if unknown:
+            raise ValueError(f"the held-back checks use {', '.join(unknown)}, which the examples in the description do not "
+                             "import. Correct the name, or import it there too")
+        return {"feature": {"held_back": [c.to_record() for c in checks]}}
 
     @staticmethod
     def _activate(config: WorkflowConfig | None, requested: dict, budget: dict | None,

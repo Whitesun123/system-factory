@@ -1,5 +1,5 @@
 import { useFocus, useRunState, useTick } from "../lib/hooks";
-import { count, duration, fixed, gib, NONE, words } from "../lib/format";
+import { count, duration, fixed, gib, NONE, usd, words } from "../lib/format";
 import { isReplay, isStale, now, readingsFor, useStore } from "../store";
 
 export function StatusBar() {
@@ -22,7 +22,7 @@ export function StatusBar() {
         {!demo && <span className="optional">Slot <b>{words(r?.slot?.state)}</b></span>}</span>
       <span className="push" />
       {run && state && <span className="row" style={{ gap: 16 }}><span className="clip" style={{ maxWidth: 260 }}>{demo ? "Demonstration" : `Workflow #${run.id}`}{replay ? " (replay)" : ""}: <b>{words(state.state)}</b></span>
-        <span>Iteration <b>{state.iterations.length || NONE}{run.budget?.max_iterations ? `/${run.budget.max_iterations}` : ""}</b></span><span className="optional">Tests <b>{state.tests}</b></span><span className="optional">Tokens <b>{count(state.tokens)}{run.budget?.max_llm_tokens ? ` of ${count(run.budget.max_llm_tokens)}` : ""}</b></span></span>}
+        <span>Iteration <b>{state.iterations.length || NONE}{run.budget?.max_iterations ? `/${run.budget.max_iterations}` : ""}</b></span><span className="optional">Tests <b>{state.tests}</b></span><span className="optional">Tokens <b>{count(state.tokens)}{run.budget?.max_llm_tokens ? ` of ${count(run.budget.max_llm_tokens)}` : ""}</b></span>{run.cost && <span title="Spent and reserved, by list price">Cost <b>{usd(run.cost.microusd)}{run.cost.limit_microusd ? ` of ${usd(run.cost.limit_microusd)}` : ""}</b></span>}</span>}
       {!demo && <span><b>{running}</b> running</span>}
     </footer>);
 }

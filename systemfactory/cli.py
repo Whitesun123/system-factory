@@ -156,6 +156,8 @@ def main(argv: list[str] | None = None) -> None:
                                                      "(not with --runtime, --reviewers, --coder or --max-iterations)")
     sp.add_argument("--no-coder-feedback", action="store_true",
                     help="ablation: withhold review feedback from the coder (demonstrates stall detection)")
+    sp.add_argument("--held-back", metavar="FILE", help="makes this a feature: a text file with `>>>` checks that no agent "
+                                                        "is shown (needs --config and examples in --body)")
     sub.add_parser("run", help="process queued workflows until idle")
     sub.add_parser("status", help="list workflows")
     sp = sub.add_parser("show", help="show one workflow in detail")
@@ -319,8 +321,9 @@ def main(argv: list[str] | None = None) -> None:
         budget = {"max_iterations": args.max_iterations} if args.max_iterations else None
         try:
             wf_id = orch.submit(title, body, project=args.project, source=source, options=options, budget=budget, runtime=args.runtime,
-                                config=load_config(Path(args.config)) if args.config else None)
-        except ValueError as e:
+                                config=load_config(Path(args.config)) if args.config else None,
+                                held_back=Path(args.held_back).read_text(encoding="utf-8-sig") if args.held_back else None)
+        except (ValueError, OSError) as e:
             sys.exit(f"not submitted: {e}")
         print(f"submitted workflow {wf_id}")
     elif args.cmd == "run":

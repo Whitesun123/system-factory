@@ -10,6 +10,8 @@ export function duration(seconds: number | null | undefined): string {
 export const count = (n: number | null | undefined) => (n == null ? NONE : n >= 100_000 ? `${Math.round(n / 1000)}k` : n.toLocaleString("en-US"));
 export const gib = (mib: number | null | undefined) => (mib == null ? NONE : `${(mib / 1024).toFixed(1)}`);
 export const fixed = (n: number | null | undefined, digits = 0) => (n == null ? NONE : n.toFixed(digits));
+/** Millionths of a US dollar. Small amounts keep four digits, so that a cheap request does not look free. */
+export const usd = (micro: number | null | undefined) => (micro == null ? NONE : micro > 0 && micro < 100 ? "under $0.0001" : `$${(micro / 1e6).toFixed(micro % 10_000 ? 4 : 2)}`);
 export const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour12: false });
 export function ago(at: number, now: number): string {
   const s = Math.max(0, now - at);

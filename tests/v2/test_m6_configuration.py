@@ -210,16 +210,19 @@ def _edit(before, **change):
         {"role": a.role, "primary": target_id(a.primary), "fallbacks": []} for a in before.assignments], **change})
 
 
-def test_dropping_a_model_from_the_file_is_said_before_saving(client):
+def test_a_model_that_no_role_uses_any_more_stays_available(client):
     config_ = client.get("/api/v2/configuration").json()["config"]
     used = {r["primary"] for r in config_["roles"]} | {t for r in config_["roles"] for t in r["shortlist"]}
     only_fallback = [t for t in config_["targets"] if t["id"] not in used]
     assert only_fallback, "the fixture has a model that is only a fallback"
     edit = {"base_sha256": config_["sha256"], "profile": config_["profile"], "limits": {},
             "roles": [{"role": r["role"], "primary": r["primary"], "fallbacks": []} for r in config_["roles"]]}
-    said = client.post("/api/v2/configuration/check", json=edit).json()["changes"]
-    gone = [c for c in said if c["field"] == "no longer in the file"]
-    assert len(gone) == len(only_fallback) and only_fallback[0]["model"] in gone[0]["before"]
+    assert not [c for c in client.post("/api/v2/configuration/check", json=edit).json()["changes"] if "file" in c["field"]]
+    after = client.put("/api/v2/configuration", json=edit).json()["config"]
+    assert {t["id"] for t in after["targets"]} == {t["id"] for t in config_["targets"]}
+    back = {**edit, "base_sha256": after["sha256"], "roles": [
+        {**r, "primary": only_fallback[0]["id"]} if r["role"] == "coder" else r for r in edit["roles"]]}
+    assert client.put("/api/v2/configuration", json=back).status_code == 200
 
 
 def test_a_file_that_cannot_be_written_is_explained(client, file, monkeypatch):

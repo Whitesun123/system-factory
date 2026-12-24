@@ -37,6 +37,9 @@ log = logging.getLogger(__name__)
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 
 
+NO_REPLY = "(no reply)"  # stands for an empty answer in a conversation; some providers refuse an empty message
+
+
 class ProviderError(Exception):
     """`sent` is False only when the request provably never reached the provider (connection refused)."""
     status = "error"
@@ -59,6 +62,7 @@ class InferenceTimeout(ProviderError):
 
 
 if TYPE_CHECKING:
+    from .v2.config.schema import Price
     from .v2.resources.device import Grant
 
 
@@ -95,8 +99,14 @@ class CapacityUncertain(ProviderError):
     status = "capacity_uncertain"
 
 
+class BillingUncertain(ProviderError):
+    """An earlier paid call of this role may have been billed without a known outcome. Asking again could pay twice."""
+    status = "billing_uncertain"
+
+
 # the same request would fail the same way: a human must change something before the workflow continues
-NEEDS_HUMAN = (ModelNotFound, IdentityMismatch, UnsupportedRequest, AccessRefused, CapacityUncertain)
+NEEDS_HUMAN = (ModelNotFound, IdentityMismatch, UnsupportedRequest, AccessRefused, CapacityUncertain,
+               BillingUncertain)
 
 
 from .redaction import redact, redact_obj  # noqa: E402,F401  re-exported for existing importers
@@ -439,6 +449,7 @@ class PreparedCall:
     admit: Callable[[float, Callable[[], None]], dict | None] = lambda timeout, should_stop: None
     done: Callable[[], None] = lambda: None  # the request is over, however it ended; the slot is still held
     settles: str | None = None  # the endpoint whose unfinished model change `admit` follows to its end
+    price: Price | None = None  # None: this call costs nothing
     slot_wait: float | None = None  # how long to wait for the slot; None: the call's own limit, which it uses up
 
 
@@ -591,24 +602,48 @@ class Recorder:
                    finished_at=time.time(), input_tokens=res.input_tokens, output_tokens=res.output_tokens,
                    runtime_seconds=res.total_seconds,
                    load_seconds=_load_seconds(res, rec["model_details"]), eval_seconds=res.eval_seconds,
-                   response=redact(res.content, code=True), response_sha256=answer_sha, served_model=res.model,
+                   response=redact(res.content, code=True), response_sha256=answer_sha,
+                   served_model=res.raw_meta.get("release") or res.model,
                    done_reason=res.raw_meta.get("done_reason"))
         # the answer arrived: its known usage is recorded before deciding whether the step may still use it
-        rec["id"] = self._close(call_id, rec, "settled", None, usage=(res.input_tokens, res.output_tokens))
-        rec["call_id"] = call_id
+        rec["id"] = self._close(call_id, rec, "settled", None, usage=(res.input_tokens, res.output_tokens),
+                                cost=self._cost(call, res))
+        rec["call_id"], rec["cost_microusd"] = call_id, self._cost(call, res)
         self._remaining(limit, purpose, received=True)
         if problem is not None:  # charged, recorded with the name that was served, and never used
             self.malformed(rec, str(problem))
             raise problem
         return res, rec
 
+    @staticmethod
+    def _cost(call: PreparedCall, res: ChatResult) -> int | None:
+        """What the answer cost by list price. None when a paid provider did not report its tokens: then the
+        reservation stays counted in full."""
+        if call.price is None:
+            return 0
+        if res.input_tokens is None or res.output_tokens is None:
+            return None
+        return call.price.cost(res.input_tokens, res.output_tokens)
+
     def _reserve(self, call: PreparedCall, request_sha: str) -> str:
         if self.ledger is None:
+            if call.price is not None:
+                raise AccessRefused("a paid model is only asked where a spending limit applies; nothing was sent", sent=False)
             return self._call_id()
+        terms = self.store.paid_terms() if call.price else None
+        if terms is not None and call.provider not in terms.providers:
+            raise AccessRefused(f"{call.provider} is switched off in the present configuration; nothing was sent", sent=False)
+        open_calls = self.ledger.unresolved_paid(self.wf_id, step=self.step, role=self.role) if call.price else []
+        if open_calls:
+            raise BillingUncertain(f"{len(open_calls)} earlier paid call(s) of {self.role} may have been billed without a "
+                                   f"known outcome ({', '.join(e['call_id'] for e in open_calls)}); check the provider's "
+                                   "usage page and settle them with `ledger-resolve`", sent=False)
         from .store import bound_lease  # BudgetRefused propagates: nothing reserved, nothing sent
         lease = bound_lease()
         entry = self.ledger.reserve(None, self.wf_id, input_tokens=call.input_bound, output_tokens=call.output_bound,
-                                    microusd=0, rate_version=f"{call.provider}:{call.execution}:no-charge",
+                                    microusd=call.price.cost(call.input_bound, call.output_bound) if call.price else 0,
+                                    rate_version=f"{call.provider}:{call.execution}:"
+                                                 f"{call.price.version if call.price else 'no-charge'}",
                                     step=self.step, role=self.role, attempt_id=self.attempt,
                                     lease_generation=lease.generation if lease else None,
                                     request_sha256=request_sha, attempt_row=self.attempt_row,
@@ -631,7 +666,8 @@ class Recorder:
             raise CapacityUncertain(str(e), sent=False) from e
 
     def _close(self, call_id: str, rec: dict, outcome: str, note: str | None, *,
-               usage: tuple[int | None, int | None] = (None, None), best_effort: bool = False) -> int | None:
+               usage: tuple[int | None, int | None] = (None, None), cost: int | None = None,
+               best_effort: bool = False) -> int | None:
         from .store import LeaseLost
         note = redact(note) if note else note
         try:
@@ -641,7 +677,7 @@ class Recorder:
             with self.store.tx(self.wf_id) as c:  # the call row and its settlement commit together or not at all
                 row = self.store.insert_llm_call(c, {**rec, "call_id": call_id})
                 settle_in(c, call_id, outcome, input_tokens=usage[0], output_tokens=usage[1],  # type: ignore[arg-type]
-                          cost_microusd=0 if outcome == "settled" else None, llm_call_id=row, note=note)
+                          cost_microusd=cost, llm_call_id=row, note=note)
             return row
         except LeaseLost:
             if best_effort:  # fenced out: recovery by the next owner marks the open reservation uncertain

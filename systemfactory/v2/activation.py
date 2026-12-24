@@ -29,6 +29,7 @@ class Activation:
     budget: dict[str, Any]
     inactive: tuple[str, ...]
     proposers: tuple[str, ...] = ()  # labels of the planner and tester models in use
+    cloud_roles: frozenset[str] = frozenset()  # their requests, with source code, go to a cloud provider
 
 
 def activate(config: WorkflowConfig, environ: Mapping[str, str]) -> Activation:
@@ -39,12 +40,14 @@ def activate(config: WorkflowConfig, environ: Mapping[str, str]) -> Activation:
     _refuse_unimplemented(config)
     for provider in config.providers:
         credential(provider, environ)  # a missing secret is found now, not after the first step
+    cloud = {p.id for p in config.providers if p.locality == "cloud"}
     models = {a.role: a.primary.model_id for a in config.assignments if a.role in WORK_ROLES}
     return Activation(RUNTIME, {
         "runtime": RUNTIME, "coder": CODER, "reviewers": list(REVIEWERS), "allow_simulated_reviewers": False,
         "execution": "docker", "require_isolation": True, "models": models,
         "coder_max_turns": config.limits.max_coder_turns, "v2": record}, budget, _inactive(config),
-        tuple(f"{a.role}:{a.primary.model_id}" for a in config.assignments if a.role in ("planner", "qa")))
+        tuple(f"{a.role}:{a.primary.model_id}" for a in config.assignments if a.role in ("planner", "qa")),
+        frozenset(a.role for a in config.assignments if a.primary.provider_id in cloud))
 
 
 STEP_ROLES: Mapping[str, tuple[str, ...]] = {"coding": ("coder",), "review": ("reviewer_a", "reviewer_b"),
@@ -71,12 +74,15 @@ def load_allowance(options: Mapping[str, Any], step: str) -> int:
 def _refuse_unimplemented(config: WorkflowConfig) -> None:
     problems = []
     for p in config.providers:
-        if p.kind == "cloud" or p.locality == "cloud":
-            problems.append(f"provider {p.id}: no cloud adapter is verified for v2")
+        if p.locality == "cloud" and p.vendor is None:
+            problems.append(f"provider {p.id}: a cloud provider must be one of the catalog (kind cloud with its vendor)")
         if p.manage_models and p.kind != "basalt":
             problems.append(f"provider {p.id}: model lifecycle control exists for Basalt only (manage_models)")
-    if config.allow_cloud or config.allow_paid:
-        problems.append("allow_cloud and allow_paid have no adapter to apply to")
+    cloud = any(p.locality == "cloud" for p in config.providers)
+    if (config.allow_cloud or config.allow_paid) and not cloud:
+        problems.append("allow_cloud and allow_paid have no cloud provider to apply to")
+    if cloud and not config.allow_paid:
+        problems.append("every cloud provider charges for its replies: allow_paid and cost limits are required")
     if config.resources.device_slots != 1:
         problems.append("device_slots: only one generation at a time is supported")
     ollama = {p.id for p in config.providers if p.kind == "ollama"}
@@ -103,4 +109,5 @@ def _budget(config: WorkflowConfig) -> dict[str, Any]:
     return {"max_wall_seconds": n.wall_seconds, "max_loop_seconds": n.loop_seconds,
             "max_iterations": n.max_iterations, "max_candidate_evals": n.max_candidates,
             "max_test_runs": n.max_test_runs, "max_llm_tokens": n.max_tokens,
-            "max_cost_usd": n.max_cost_microusd / 1_000_000, "stall_window": n.stall_window}
+            "max_cost_usd": n.max_cost_microusd / 1_000_000, "stall_window": n.stall_window,
+            **({"max_month_cost_usd": n.max_month_cost_microusd / 1_000_000} if config.allow_paid else {})}

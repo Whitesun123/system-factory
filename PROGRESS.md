@@ -234,6 +234,19 @@ Scope: M7.1 to M7.3, decisions D88 to D92 in [DECISIONS](docs/v2/DECISIONS.md). 
 
 **Remaining risks.** The current models are not measured on these cases (M7.4). The cases are small and have the same author as the system. A v1 result that is still waiting at the upgrade cannot be approved by version 2.
 
+## M8 · Cloud providers and feature work · 2026-12-24 (built, tested with scripted replies only)
+
+Scope: M8.1 and M8.2, decisions D93 to D102 in [DECISIONS](docs/v2/DECISIONS.md). No provider was contacted, no money was spent and no model was loaded.
+
+- **Cloud providers.** The Configuration page offers Anthropic, OpenAI, Google Gemini and Mistral. A person saves an API key in Windows Credential Manager, switches the provider on, agrees to send source code, and sets a limit for one workflow and for a month. Then its models can be chosen for each role. Every paid request is reserved at its highest possible price first.
+- **Feature work.** A person starts a feature with examples that the agents see and checks that no agent sees. Both must fail on the unchanged code. The gate runs the held-back checks in a separate process.
+
+**Verification.** 1,297 Python tests passed, 2 were skipped (POSIX only), 98 page tests and 34 browser tests passed.
+
+**Independent review.** Four reviewers reported 27 findings, none critical. The most important: consent carried over to a newly added provider, workflows started earlier ignored a lowered limit, and held-back checks ignored cancellation. All were fixed except that disabling a pressed button moves the keyboard focus.
+
+**Remaining risks.** Each provider still needs one small real request, with the owner's key and permission: formats, prices and model names come from their documentation of 2026-12-24. Amounts are list prices and can differ from an invoice. Chat and evaluations do not use cloud models. No real model has built a feature. A feature cannot create a new source file, and held-back checks handle plain values only.
+
 ## Next action
 
-2026-12-24: M5, M6 and M7.1 to M7.3 are complete and published on `v2-development`. The owner approved the dashboard (M6.4) and both waiting sample workflows, and asked for M8 with a provider choice in the dashboard's configuration. A first measurement with the real models (M7.4) still needs the owner's permission.
+2026-12-24: M8 is published on `v2-development` with the owner's approval. The owner still decides on a first small paid request for each provider and on the first measurement with the local models (M7.4). Work continues with M9, the desktop application.

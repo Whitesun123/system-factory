@@ -48,7 +48,7 @@ Shared values live in `contracts.py`. Protocols depend inward on values. Keep tr
 7. Validate and execute proposed checks independently. Persist the requirement reference, actual observation, backend and artifact for each. Reuse `loop.aggregate` and `assess_progress`. Keep confirmed failures, unresolved expectations, inspection gaps and infrastructure errors distinct. Preserve repeated patch and failure detection. Add bounded repeated invalid-action and identical tool-result detection within a turn sequence.
 8. On revision carry confirmed checks forward. On pass reverify the final artifact and all budgets, then wait. A human sees the exact diff, tests, findings and any route changes. Revalidate the artifact and state version before approval. A changed artifact needs fresh verification. Approval only records the decision. Rejection and cancellation stay available under the existing legal transitions.
 
-Keep support drafts separate. Feature work remains explicitly blocked until a feature-specific acceptance baseline, allowed test changes and final gate exist.
+Keep support drafts separate. Feature work needs acceptance examples and held-back checks written by a person (D100 to D102); without them it stays blocked.
 
 ## Persistence and failure semantics
 

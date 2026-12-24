@@ -55,7 +55,8 @@ def test_a_provider_failure_is_not_an_escalation_trigger(trigger):
 
 
 def test_escalation_cannot_leave_the_machine():
-    cloud = {"id": "remote", "kind": "cloud", "locality": "cloud", "origin": "https://api.example.invalid"}
+    cloud = {"id": "remote", "kind": "cloud", "vendor": "mistral", "locality": "cloud", "origin": "https://api.mistral.ai",
+             "api_prefix": "/v1"}
     refused("change of locality", allow_cloud=True, providers=[*config()["providers"], cloud],
             data={"source_to": ["local", "remote"]},
             assignments=assign(escalation={"targets": [target(provider_id="remote")], "triggers": ["stalled"]}))
@@ -155,12 +156,12 @@ def test_credentials_are_references_resolved_at_use():
 @pytest.mark.parametrize("overrides, match", [
     ({"providers": [{**config()["providers"][0], "manage_models": True}]}, "lifecycle"),
     ({"allow_cloud": True}, "allow_cloud"),
-    ({"allow_paid": True, "limits": {"max_cost_microusd": 1}}, "allow_paid"),
+    ({"allow_paid": True, "limits": {"max_cost_microusd": 1, "max_month_cost_microusd": 1}}, "allow_paid"),
     ({"resources": {"device_slots": 2}}, "one generation"),
     ({"roles": {"coder": {"model_id": "gpt-oss:120b-cloud"}}}, "ollama.com"),
     ({"roles": {"reviewer_b": {"model_id": "big:cloud"}}}, "ollama.com"),
-    ({"providers": [*config()["providers"], {"id": "r", "kind": "cloud", "locality": "cloud",
-                                             "origin": "https://api.example.invalid"}], "allow_cloud": True}, "cloud adapter"),
+    ({"providers": [*config()["providers"], {"id": "r", "kind": "openai_compatible", "locality": "cloud",
+                                             "origin": "https://api.example.invalid"}], "allow_cloud": True}, "one of the catalog"),
     ({"providers": [{**config()["providers"][0], "credential_env": "UNSET_KEY"}]}, "UNSET_KEY"),
 ])
 def test_what_is_not_implemented_cannot_be_activated(overrides, match):
