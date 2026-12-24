@@ -105,7 +105,7 @@ class Request:
     min_reviewers: int
     builtin_fixture: bool
     declared_trust: str | None = None
-    inactive: tuple[str, ...] = ()  # configured features this release does not act on, shown as labels
+    inactive: tuple[str, ...] = ()  # configured features this release does not act on, and models that propose: labels
 
 
 def resolve(request: Request, classify_reviewer: Callable[[str], str | None]) -> EffectivePolicy:

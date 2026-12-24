@@ -45,6 +45,7 @@ def executes_untrusted(opts: dict) -> bool:
 
 
 MODEL_CODERS = frozenset(REAL_CODERS)
+PYTEST = ("-m", "pytest", "-q", "-p", "no:cacheprovider")
 LEGACY_SIMULATED_PANEL = ("simulated-spec", "simulated-diff")  # the v1 engine's own panel
 
 
@@ -131,6 +132,11 @@ class StepContext:
     @property
     def data(self) -> dict:
         return self.wf["data"]
+
+    @property
+    def project(self) -> dict:
+        """The registered project as it was when the workflow was submitted; empty for any other repository."""
+        return self.data.get("project") or {}
 
     @property
     def worktree(self) -> Path:
@@ -223,7 +229,7 @@ class StepContext:
                 raise BlockedError(f"this workflow executes untrusted inputs but execution is '{name}' "
                                    f"(isolation required: {require}). Nothing was executed.")
             try:
-                self._backend = resolve_backend(name, require)
+                self._backend = resolve_backend(name, require, self.project.get("image"))
             except IsolationUnavailable as e:
                 raise BlockedError(f"{e}. Nothing was executed; start Docker / build the sandbox image, or "
                                    "explicitly choose the local backend for trusted code.") from e
@@ -240,23 +246,24 @@ class StepContext:
     def run_pytest(self, *paths: str, purpose: str | None = None) -> CommandResult:
         """Run pytest and persist the run (command, commit, exit code, pass/fail counts) as test evidence."""
         image = self.backend.image_ref()  # identity of the environment as it is when the run starts
-        res = self.run_python("-m", "pytest", "-q", "-p", "no:cacheprovider", *paths)
+        command = [*(self.project.get("test_command") or PYTEST), *paths]
+        res = self.run_python(*command)
         counts = pytest_counts(res.output)
         self.receipt(res, purpose=purpose or ("suite" if not paths else " ".join(paths)),
-                     command="python -m pytest -q -p no:cacheprovider " + " ".join(paths), image=image,
-                     counts=counts)
+                     command=" ".join(["python", *command]), image=image, counts=counts)
         return res
 
     def receipt(self, res: CommandResult, *, purpose: str, command: str, image: str | None,
-                counts: dict | None = None) -> None:
-        """Persist one execution: step, attempt, role, commit, backend, image and outcome (review M3)."""
+                counts: dict | None = None) -> int:
+        """Persist one execution: step, attempt, role, commit, backend, image and outcome (review M3).
+        Returns the id of the stored row."""
         counts = counts or {"summary": None, "passed": None, "failed": None, "errors": None}
         try:
             commit = self.git.out(self.worktree, "rev-parse", "HEAD")
         except Exception:
             commit = None
         it = self.store.current_iteration(self.wf_id)
-        self.store.add_test_run(self.wf_id, {
+        return self.store.add_test_run(self.wf_id, {
             "iteration": it["n"] if it else None, "step": self.step, "purpose": purpose, "command": command,
             "commit_sha": commit, "exit_code": res.exit_code, "timed_out": res.timed_out,
             "seconds": round(res.duration, 3), "summary": counts["summary"], "passed": counts["passed"],

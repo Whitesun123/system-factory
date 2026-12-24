@@ -3,12 +3,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { FAKE_PORT, LIVE_PORT, RESTARTED } from "./ports";
 
-const FAKE = "http://127.0.0.1:8798", LIVE = "http://127.0.0.1:8799"; // the second is changed by one test only
+const FAKE = `http://127.0.0.1:${FAKE_PORT}`, LIVE = `http://127.0.0.1:${LIVE_PORT}`; // the second is changed by one test only
 /** Any console error or request to another host fails the test. */
 test.beforeEach(({ page, baseURL }) => {
   page.on("pageerror", (e) => { throw e; });
-  page.on("request", (r) => { const u = new URL(r.url()); if (!["data:", "blob:"].includes(u.protocol) && ![new URL(baseURL!).host, "127.0.0.1:8798", "127.0.0.1:8799"].includes(u.host)) throw new Error(`request to ${u.host}`); });
+  page.on("request", (r) => { const u = new URL(r.url()); if (!["data:", "blob:"].includes(u.protocol) && ![new URL(baseURL!).host, `127.0.0.1:${FAKE_PORT}`, `127.0.0.1:${LIVE_PORT}`].includes(u.host)) throw new Error(`request to ${u.host}`); });
 });
 const moment = (page: Page, seconds: number, length = 74) => page.getByLabel("Moment shown").evaluate((el, v) => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v); el.dispatchEvent(new Event("input", { bubbles: true })); }, String((seconds / length) * 1000));
@@ -34,7 +35,7 @@ test("the demonstration tells the whole story and is always labelled", async ({ 
   await expect(page.getByText("Your decision is needed", { exact: true })).toHaveCount(0);
   await moment(page, 73);
   await expect(page.getByText("Your decision is needed", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
   for (const view of ["Activity", "Hardware", "Timeline"]) {
     await page.getByRole("tab", { name: view }).click();
     await expect(page.locator(".origin.demo")).toHaveCount(2);
@@ -70,7 +71,7 @@ test("a live sample runs, is approved by a person and can be replayed", async ({
   await expect(page.locator(".iteration")).toHaveCount(2);
   await expect(page.getByLabel("Status")).not.toContainText("Synthetic");
   await page.getByPlaceholder(/Your name/).fill("Test person");
-  await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
   await page.getByRole("button", { name: "Confirm approval" }).click();
   await expect(page.locator(".card", { hasText: "Approved" }).last()).toContainText("by Test person");
   await page.getByRole("button", { name: "Replay this workflow" }).click();
@@ -103,8 +104,8 @@ test("chat without a model says so and runs nothing", async ({ page, request }) 
 });
 
 test("a stopped server is shown at once and the page recovers with it", async ({ page }) => {
-  const url = "http://127.0.0.1:8796", data = mkdtempSync(join(tmpdir(), "sf-e2e-"));
-  const serve = () => spawn(process.env.SF_PYTHON ?? "python", ["-m", "systemfactory", "serve", "--port", "8796"], { cwd: "..", env: { ...process.env, SF_DATA_DIR: data } });
+  const url = `http://127.0.0.1:${RESTARTED}`, data = mkdtempSync(join(tmpdir(), "sf-e2e-"));
+  const serve = () => spawn(process.env.SF_PYTHON ?? "python", ["-m", "systemfactory", "serve", "--port", String(RESTARTED)], { cwd: "..", env: { ...process.env, SF_DATA_DIR: data } });
   const ready = () => expect.poll(() => fetch(`${url}/api/health`).then((r) => r.ok, () => false), { timeout: 20_000 }).toBe(true);
   page.removeAllListeners("request");
   let server = serve();
@@ -213,16 +214,21 @@ test("a region says who works in it, on what, and which event says so", async ({
   await expect(view).toContainText("invented, not measured");
 });
 
-test("models and providers show the configuration, with loading disabled", async ({ page }) => {
+test("models and providers show the configuration and what is unknown", async ({ page }) => {
   await page.goto(`${FAKE}/app/?mode=live`);
   await page.getByRole("button", { name: "Models" }).click();
-  await expect(page.getByRole("button", { name: "Load", exact: true }).first()).toBeDisabled();
+  await expect(page.getByText(/does not load or unload models with this configuration/)).toBeVisible();
   await page.getByRole("button", { name: "Check now" }).click();
   await expect(page.locator("tbody tr").first()).toContainText("Loaded");
   await page.getByRole("button", { name: "Providers" }).click();
   await expect(page.getByText("Not checked").or(page.getByText("Ready")).first()).toBeVisible();
-  await page.getByRole("button", { name: "Benchmarks" }).click();
+  await page.getByRole("button", { name: "Evaluations" }).click();
   await expect(page.getByText(/recorded evaluation of version 1/)).toBeVisible();
+  await page.getByRole("button", { name: /^Show run/ }).last().click();
+  await expect(page.getByRole("region", { name: "Selected run" })).toContainText("say nothing about a model");
+  await page.getByLabel(/Compare with a later run/).selectOption({ index: 1 });
+  await expect(page.getByRole("region", { name: "Comparison" })).toContainText("a simulated run says nothing about a model");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 });
 
 for (const [width, height] of [[1920, 1080], [2560, 1440], [3440, 1440], [5120, 1440]] as const) {
@@ -241,3 +247,18 @@ for (const [width, height] of [[1920, 1080], [2560, 1440], [3440, 1440], [5120, 
     }
   });
 }
+
+test("a sample of the second project runs in that project", async ({ page, request }) => {
+  await page.goto("/app/?mode=live");
+  await expect(page.locator(".starters button")).toHaveCount(8); // the start page offers the first project's samples
+  await expect(page.getByLabel("Project")).toHaveValue("shopcart");
+  await page.getByLabel("Sample task").selectOption({ label: "Back-to-back shifts are reported as overlapping" });
+  await expect(page.getByLabel("Project")).toHaveValue("timesheet");
+  await page.getByLabel("Task title").fill("Touching shifts overlap"); // an edited sample stays in its project
+  await expect(page.getByLabel("Project")).toHaveValue("timesheet");
+  await page.getByLabel("Sample task").selectOption({ label: "Back-to-back shifts are reported as overlapping" });
+  await page.getByRole("button", { name: "Start workflow" }).click();
+  await expect(page.getByText("Your decision is needed", { exact: true })).toBeVisible({ timeout: 45_000 });
+  const newest = (await (await request.get("/api/v2/runs")).json()).find((r: { project: string }) => r.project === "timesheet"); // other tests start runs too
+  expect((await (await request.get(`/api/workflows/${newest.id}`)).json()).workflow.data.project.id).toBe("timesheet");
+});

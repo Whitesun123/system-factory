@@ -13,6 +13,7 @@ from typing import Any
 from ... import llm
 from ...evidence import Sanitizer
 from ...redaction import redact
+from ..config.edit import ConfigStore
 from ..config.load import ConfigError
 from ..config.schema import Target, WorkflowConfig
 from ..providers.base import HttpAdapter
@@ -36,13 +37,17 @@ class ChatBusy(ValueError):
 
 
 class Chat:
-    def __init__(self, conversations: Conversations, config: WorkflowConfig | None,
+    def __init__(self, conversations: Conversations, config: ConfigStore,
                  models: ModelActivity | None = None):
-        self.conversations, self.config, self.models = conversations, config, models or ModelActivity()
+        self.conversations, self.store, self.models = conversations, config, models or ModelActivity()
         self._clean = Sanitizer(conversations.path.parent)
         self._running: dict[str, Stop] = {}
         self._threads: dict[str, threading.Thread] = {}
         self._lock = threading.Lock()
+
+    @property
+    def config(self) -> WorkflowConfig | None:
+        return self.store.current
 
     def target(self, role: str) -> Target:
         """Only a target the operator configured. A client names the role, never an endpoint or a model."""

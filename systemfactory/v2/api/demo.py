@@ -84,7 +84,10 @@ EVENTS = (  # at, step, actor, level, message
     (71.2, "approval", "orchestrator", "info", "Waiting for a human decision"))
 FINDING = {"severity": "blocking", "title": "The 50-unit tier still excludes exactly 50 units",
            "detail": "The documentation promises 10% off from 50 units. The patch only corrects the 10-unit tier.",
-           "file": "shopcart/cart.py", "line": 56}
+           "file": "shopcart/cart.py", "line": 56, "id": "1.0", "check_id": "demo-check", "evidence": None,
+           "suggestion": "Compare the 50-unit tier with >= as well."}
+CHECK = {"check_id": "demo-check", "call": "bulk_discount_percent(50)", "expected": "10.0", "image": None,
+         "requirement_ref": None, "commit": None, "timed_out": False, "backend": "demonstration", "ran": True}
 
 
 FACTS: dict[str, dict[str, Any]] = {  # invented models: one with experts, one narrow and deep, one wide and shallow
@@ -110,10 +113,14 @@ def demo_run() -> dict[str, Any]:
             "events": [{"id": i + 1, "workflow_id": 0, "at": e[0], "step": e[1], "actor": e[2], "level": e[3],
                         "message": e[4], "route": None} for i, e in enumerate(EVENTS)],
             "iterations": _iterations(), "reviews": _reviews(),
+            "receipts": [{**CHECK, "at": 42.8, "step": "feedback", "iteration": 1, "source": "reviewer-a", "review_id": 1,
+                          "state": "confirmed", "reason": None, "exit_code": 1, "output": "Expected:\n    10.0\nGot:\n    5.0"},
+                         {**CHECK, "at": 58.2, "step": "testing", "iteration": 2, "source": "testing", "review_id": None,
+                          "state": "passed", "reason": None, "exit_code": 0, "output": "ok"}],
             "diffs": [{"iteration": 1, "at": 23.8, "title": "Iteration 1 patch", "content": PATCH_1, "truncated": False},
                       {"iteration": 2, "at": 53.8, "title": "Iteration 2 patch", "content": PATCH_2, "truncated": False}],
             "decision": {"artifact_sha256": None, "commit": None, "gate_status": "SUCCESS", "kind": "bug",
-                         "content": PATCH_2, "gate": None, "problems": []},
+                         "content": PATCH_2, "withheld_lines": 0, "gate": None, "problems": []},
             "models": _lifecycle(), "progress": _progress(),
             "facts": [{"provider": SOURCE, "model": m, "facts": {k: {"value": v, "source": SOURCE} for k, v in f.items()}}
                       for m, f in FACTS.items()],
@@ -207,7 +214,7 @@ def _iterations() -> list[dict[str, Any]]:
     return [one(1, 10.0, 44.0, "revise", "1 blocking finding, confirmed by running its check", 1,
                 "10-unit boundary corrected", [("Reproduction test", True, "1 passed"), ("Full suite", True, "18 passed")],
                 [{"title": FINDING["title"], "severity": "blocking", "file": FINDING["file"], "sources": ["reviewer-a"],
-                  "probe": PROBE}]),
+                  "id": "F1", "line": FINDING["line"], "states": ["confirmed"], "check_ids": ["demo-check"], "probe": PROBE}]),
             one(2, 44.0, 68.0, "pass", "No blocking findings and all checks pass", 0, "50-unit boundary corrected as well",
                 [("Reproduction test", True, "1 passed"), ("Full suite", True, "18 passed"),
                  ("Checks from feedback", True, "1 passed")], [])]

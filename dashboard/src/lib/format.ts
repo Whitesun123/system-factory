@@ -15,7 +15,8 @@ export function ago(at: number, now: number): string {
   const s = Math.max(0, now - at);
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86_400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86_400)}d`;
 }
-const STATES: Record<string, string> = { awaiting_approval: "Awaiting approval", provider_failure: "Provider failure", request_changes: "Requests changes", approve: "Approves" };
+const STATES: Record<string, string> = { awaiting_approval: "Awaiting approval", provider_failure: "Provider failure", request_changes: "Requests changes", approve: "Approves",
+  reviewer_a: "Reviewer A", reviewer_b: "Reviewer B", qa: "Tester" };
 export const words = (value: string | null | undefined) =>
   !value ? NONE : STATES[value] ?? value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
 

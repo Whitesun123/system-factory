@@ -36,7 +36,7 @@ Scope: effective policy, execution trust, oracle isolation, genuine reproduction
 **Open risks carried forward.**
 - `submit(trust="trusted-fixture")` with a real runtime still permits host execution for Python callers; it is labelled and logged as a warning. The CLI and API cannot set it.
 - Owned-branch recreation after an interrupted creation trusts the persisted intent; a host actor creating the same branch in that window would be checked out. Record and compare the branch tip in M2.
-- A candidate that reads its own command line can forge the oracle sentinel. Feed the oracle through a channel the candidate cannot read before using oracles on adversarial candidates (M7).
+- A candidate that reads its own command line can forge the oracle sentinel. Feed the oracle through a channel the candidate cannot read before using oracles on adversarial candidates (M7). (Closed before M7: the oracle runs in a separate process and never appears in a command line.)
 - The repository-configuration allowlist refuses Git LFS and other filters; registration from a clean System Factory–owned clone is the durable answer (M5.1).
 - The trusted demo repository is recognised by path, not by content hash.
 - Untrusted submissions without Docker are accepted and block at the first execution step instead of at submit. No submit-time probe was added, to keep submit free of Docker calls.
@@ -143,7 +143,7 @@ The [independent re-review](docs/v2/M2_REREVIEW.md) set six blocking rows. Anoth
 - Full suite on Windows with Docker: 898 passed, 0 failed, 1 skipped (POSIX only). Ruff, mypy (78 files) and the schema check are clean. CI coverage gate 94%, threshold 85%; router 99%.
 - Linux, in a disposable `python:3.12-slim` container because the WSL distribution did not start: the eight configuration, provider, role and routing files, 281 passed, 3 skipped (no Docker inside the container).
 
-## M6 · Dashboard, brought forward · 2026-12-22 (waiting for the owner's review)
+## M6 · Dashboard, brought forward · 2026-12-22
 
 Scope: the owner moved the dashboard ahead of M4.3. Existing work was first saved in a local commit; everything below is uncommitted. No push, model load, model server or paid call. Decisions D59 to D66.
 
@@ -195,6 +195,9 @@ Scope: the owner moved the dashboard ahead of M4.3. Existing work was first save
 | M2 coverage (CI gate) | 94% combined statement and branch coverage on the seven CI core files, threshold 85%, exit 0 | Same run. New modules: artifact 88%, evidence 94%, ledger 93%, llm 90%, migrations 92%, oracle 100%, redaction 100%, review_spend 85%. `oracle_driver.py` runs inside subprocesses and containers, so in-process coverage under-reports it (38%); its behaviour is covered by the adversarial matrix. |
 | M2.1 remediation complete (2026-12-22) | **627 passed, 1 skipped, one warning in 909.81 s, exit 0** | Full suite under coverage, Docker 29.6.1, image `systemfactory-sandbox:1`; all Docker cases ran. Skipped: the POSIX process-group test on Windows. CI coverage gate 94% (threshold 85%). Ruff and mypy (59 files) clean; schema check current. Linux (WSL2) subset: 164 passed, 5 skipped (container cases: Docker is not reachable from WSL). Details: [report](docs/v2/M2_REMEDIATION_REPORT.md#validation). |
 | M2.2 (2026-12-22) | 625 passed, 1 failed, 38 skipped; the failed case passes after its setup was corrected | Five parallel shards, before any M3 change. Skipped: 37 container cases (Docker could not start) and the POSIX process-group test. CI coverage gate 93% combined. |
+| M7 without real models (2026-12-24) | **1193 passed, 0 failed, 2 skipped** | Full Python suite with Docker in seven parallel shards on a copy of the final code, container file apart. Skipped: the POSIX process-group and file-permission tests. 92 unit tests of the dashboard passed, and 32 browser tests passed. ruff, mypy (116 files) and the schema check are clean. Coverage was not measured. No real model run. |
+| M6 complete (2026-12-24) | **1119 passed, 1 failed, 2 skipped; the failed case passes after its setup was corrected** | Full Python suite with Docker in seven parallel shards, container file apart. The failure was a test that still passed a bare configuration where a `ConfigStore` is expected; only that test file changed afterwards. Skipped: the POSIX process-group and file-permission tests. Frontend: 88 unit and 32 browser tests passed. Ruff, mypy (98 files) and the schema check are clean. Coverage was not measured. |
+| M5 complete (2026-12-23) | **1095 passed, 0 failed, 1 skipped, exit 0** | Full Python suite with Docker on the final code in seven parallel shards, container file apart. Skipped: the POSIX process-group test. Frontend: 71 unit and 15 browser tests passed. Ruff, mypy (95 files) and the schema check are clean. Coverage was not measured in this run. |
 | M4.3 complete, before publication (2026-12-23) | **1022 passed, 0 failed, 1 skipped, exit 0** | Full Python suite with Docker on the published files, in six parallel shards, container file apart. Skipped: the POSIX process-group test. Frontend: 71 unit and 14 browser tests passed. Ruff, mypy (95 files) and schema check clean. Coverage not measured again. |
 | After the first real session (2026-12-23) | **1017 passed, 0 failed, 1 skipped, exit 0** | Full Python suite in seven parallel shards, container file apart; afterwards only two module descriptions changed. Skipped: the POSIX process-group test. Frontend: 69 unit and 14 browser tests passed. Ruff, mypy (95 files) and schema check clean. Coverage not measured again. The live session itself is in the [report](docs/v2/FIRST_REAL_SESSION.md), not in these counts. |
 | M6.5 and M4.3 (2026-12-23) | **1016 passed, 0 failed, 1 skipped, exit 0** | Full Python suite on the final code in seven parallel shards, container file apart, Docker 29.6.1. Skipped: the POSIX process-group test. Core coverage 94% (gate 85%), new lifecycle modules 91–100%. Frontend: 66 unit and 14 browser tests passed. Ruff, mypy (95 files) and schema check clean. Scripted servers only. |
@@ -207,6 +210,30 @@ Scope: the owner moved the dashboard ahead of M4.3. Existing work was first save
 
 Discovery baseline note (2026-12-20, before M1): the Docker Desktop Linux daemon was unreachable at discovery time. Nine container tests and one POSIX-only test were skipped. Every later row above ran with Docker available. The warning concerns Starlette TestClient's httpx integration. No inference performance, Docker integration, browser behavior or new protocol implementation has been verified.
 
+## M5 · Projects, proposals and evidence · Complete 2026-12-23
+
+Scope: a second registered project, planner and tester proposals, coder limits, check receipts and review inputs. Details and demonstrations are in the [report](docs/v2/M5_REPORT.md), decisions D77 to D82 in [DECISIONS](docs/v2/DECISIONS.md). No model was loaded and nothing was sent to a provider: the model replies in the tests are scripted.
+
+**Independent review.** One reviewer read the diff and reported three high, three medium and three low findings. All were fixed with tests, except that `SF_SANDBOX_IMAGE` stays an operator setting. The high ones: an edited sample could start in the wrong project, a tester could cite a rule that the requirement does not contain, and a check could contradict the issue's example by using other quotation marks.
+
+**Remaining risks.** No real planner or tester model has been tried. A project with its own dependencies needs its own reviewed image. The browser tests take their ports from `SF_E2E_PORT`, because Windows may reserve the default ones.
+
+## M6 · Dashboard completed · 2026-12-24 (approved by the owner)
+
+Scope: M6.2 and the configuration part of M6.3, decisions D83 to D87 in [DECISIONS](docs/v2/DECISIONS.md). New: narrow layouts, light and system themes, side-by-side changes, workflow filters, addresses for findings with the recorded result of their check, configuration editing, and an evaluations page with the recorded v1 report. No model was loaded and no provider was contacted.
+
+**Independent review.** Two reviewers read the diff and reported one high, eleven medium and six low findings. All were fixed. The high one: the new approval view left out renames, mode changes and binary files. Also fixed: decisions wait until everything was read again after a reconnection, a comment written for another result is marked, saving names a model that would leave the file, and a change with withheld lines says so.
+
+**Remaining risks.** On Windows, saving replaces the file, so special access rights set on that one file are not carried over. The live 3D views were checked in Chrome only.
+
+## M7 · Evaluation, rollout and rollback · 2026-12-24 (built and rehearsed, no model measured)
+
+Scope: M7.1 to M7.3, decisions D88 to D92 in [DECISIONS](docs/v2/DECISIONS.md). New: 20 frozen held-out cases and two held-out tasks, evaluation runs with receipts, rescoring without a provider, comparisons on matched trials, `python -m systemfactory evaluate`, a page that shows runs, and a rollout rehearsal. All 236 published v1 decisions come out the same, the 198 published files are unchanged, and 13 of 13 rehearsal steps hold. Details and gaps are in the [readiness report](docs/v2/M7_READINESS.md).
+
+**Independent review.** Three reviewers reported 15 high and 26 lower findings, some of them twice. All high ones were fixed with tests. The most important: two wrong labels among the held-out cases, a way to ask real models without permission, and lost denominators when scoring an interrupted run again.
+
+**Remaining risks.** The current models are not measured on these cases (M7.4). The cases are small and have the same author as the system. A v1 result that is still waiting at the upgrade cannot be approved by version 2.
+
 ## Next action
 
-2026-12-23: M4.3 is complete. The owner decides about the two waiting sample workflows. Then review quality on the oracle cases, and M5.
+2026-12-24: M5, M6 and M7.1 to M7.3 are complete and published on `v2-development`. The owner approved the dashboard (M6.4) and both waiting sample workflows, and asked for M8 with a provider choice in the dashboard's configuration. A first measurement with the real models (M7.4) still needs the owner's permission.

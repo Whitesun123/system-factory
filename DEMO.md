@@ -31,6 +31,18 @@ too** (or run `init-demo --force`), because an existing demo repo is never overw
 | `feature` | CSV export request | **Blocked** at coding: needs an LLM or a human developer |
 | `support` | "How do I apply a coupon?" | Draft answer from README, waiting for approval |
 
+### The second project (`demo/timesheet_template`)
+
+A small library for working hours. `python -m systemfactory projects` lists both projects and their samples.
+
+| Sample | Bug | Expected outcome |
+|---|---|---|
+| `overlap` | `<=` should be `<` for shifts that merely touch | Passes review in iteration 1 |
+| `breaks` | `> 360` **and** `> 540` should both be `>=`; the issue reports only the first | **Fails review in iteration 1, corrected in iteration 2** |
+| `duration` | A space between the parts of a duration is rejected | Beyond the simulated coder: **failed** with evidence |
+
+A third planted bug, the overtime limit in `needs_approval`, has no sample task. Describe it in your own words.
+
 ## Part 1: deterministic runtime (recommended for the live demo)
 
 In the dashboard, check that **Runtime** shows **Deterministic simulation** (the default unless `SF_RUNTIME=ollama`).

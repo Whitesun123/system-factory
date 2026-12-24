@@ -47,7 +47,7 @@ def test_export_is_versioned_and_carries_the_decision(orch, no_provider):
     wf_id = _approved(orch)
     docs = evidence.collect(orch, wf_id)
     manifest = docs["run-manifest.json"]
-    assert manifest["export_format"] == evidence.EXPORT_FORMAT == {"name": "system-factory-evidence", "version": 3}
+    assert manifest["export_format"] == evidence.EXPORT_FORMAT == {"name": "system-factory-evidence", "version": 4}
     art = orch.store.workflow(wf_id)["data"]["artifact"]
     assert manifest["artifact"]["sha256"] == art["sha256"] and manifest["patch_source"].startswith("frozen artifact")
     (decision,) = manifest["decisions"]
@@ -151,4 +151,4 @@ def test_exported_files_rewrite_local_paths(orch, tmp_path, no_provider):
     text = "".join(p.read_text(encoding="utf-8") for p in Path(out).iterdir())
     for variant in evidence._path_variants(orch.settings.data_dir):
         assert variant.lower() not in text.lower()
-    assert json.loads((Path(out) / "run-manifest.json").read_text(encoding="utf-8"))["export_format"]["version"] == 3
+    assert json.loads((Path(out) / "run-manifest.json").read_text(encoding="utf-8"))["export_format"]["version"] == 4

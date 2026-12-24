@@ -178,17 +178,17 @@ class DockerExecutionBackend:
         return res
 
 
-def make_backend(name: str) -> ExecutionBackend:
+def make_backend(name: str, image: str | None = None) -> ExecutionBackend:
     if name == "local":
         return LocalExecutionBackend()
     if name == "docker":
-        return DockerExecutionBackend()
+        return DockerExecutionBackend(image or SANDBOX_IMAGE)
     raise ValueError(f"unknown execution backend {name!r} (expected local or docker)")
 
 
-def resolve_backend(name: str, require_isolation: bool) -> ExecutionBackend:
+def resolve_backend(name: str, require_isolation: bool, image: str | None = None) -> ExecutionBackend:
     """Return the configured backend, or fail closed. Never falls back from container to process isolation."""
-    backend = make_backend(name)
+    backend = make_backend(name, image)
     if require_isolation and backend.isolation != "container":
         raise IsolationUnavailable(f"this workflow requires container isolation, but execution backend is "
                                    f"'{name}' (process-level only)")

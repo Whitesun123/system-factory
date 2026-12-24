@@ -12,6 +12,8 @@ import re
 import time
 from typing import Callable
 
+# what `ast.literal_eval` raises for text that is not a value, `{[]: 1}` and extreme nesting included
+NOT_A_LITERAL = (ValueError, TypeError, SyntaxError, MemoryError, RecursionError)
 SEVERITY_RANK = {"blocking": 0, "unresolved": 1, "major": 2, "minor": 3}
 
 # Rules whose presence means the previous patch is wrong (a regression or an integrity violation) and
@@ -172,7 +174,7 @@ def ground(claim: str, expected: str | None, sentences: list[str] | None) -> str
     raw = (expected or "").strip()
     try:
         value = ast.literal_eval(raw)
-    except (ValueError, SyntaxError):
+    except NOT_A_LITERAL:
         value = raw
     # Value grounding only for text results, and only as an exact quoted string or a whole sentence; numbers and
     # substrings appear everywhere by coincidence and justify nothing.
@@ -211,7 +213,7 @@ def _expects_the_raised_message(expected: str | None, output: str) -> bool:
         return False
     try:
         value = ast.literal_eval(expected.strip())
-    except (ValueError, SyntaxError):
+    except NOT_A_LITERAL:
         value = expected.strip()
     return isinstance(value, str) and value.strip() == raised[1]
 
@@ -261,7 +263,9 @@ def aggregate(reviews: list[dict], tests: dict, confirm_probe: Callable[[str], t
             row = {"reviewer": r["reviewer"], "function": target.group(1) if target else c.get("function"),
                    "call": c.get("call"),
                    "expected": c.get("expected"), "rule": c.get("rule"), "valid": bool(c.get("probe")),
-                   "probe": c.get("probe"), "file": c.get("file"), "invalid_reason": c.get("invalid_reason")}
+                   "probe": c.get("probe"), "file": c.get("file"), "invalid_reason": c.get("invalid_reason"),
+                   # only the tester's proposals carry a verified reference; a reviewer's reply cannot claim one
+                   "requirement_ref": None if r.get("inspects", True) else c.get("requirement_ref")}
             if row["valid"]:
                 ok, output = confirm_probe(c["probe"])
                 row["outcome"] = classify_probe(ok, output)
@@ -277,6 +281,8 @@ def aggregate(reviews: list[dict], tests: dict, confirm_probe: Callable[[str], t
         # A review counts as an inspection only if it did observable work on the changed code.
         if trusted:
             inspected[r["reviewer"]] = "deterministic technique"
+        elif not r.get("inspects", True):
+            continue  # checks proposed before the patch existed say nothing about whether anyone looked at it
         elif valid_checks and (changed_functions is None or any(
                 row["function"] in changed_functions for row in checks_run if row["reviewer"] == r["reviewer"]
                 and row["valid"] and row["outcome"] in FAILURE_OUTCOMES + ("pass",))):
@@ -297,10 +303,13 @@ def aggregate(reviews: list[dict], tests: dict, confirm_probe: Callable[[str], t
                                              and o["key"][1] == row["key"][1] and o["reviewer"] != row["reviewer"]})
 
     for row in checks_run:
-        if row["outcome"] not in FAILURE_OUTCOMES:
+        # a tester's check ran on the code before the patch: if it cannot run any more, the patch broke the interface
+        broken = bool(row["requirement_ref"]) and row["outcome"] == "probe-error"
+        if row["outcome"] not in FAILURE_OUTCOMES and not broken:
             row["evidence_state"] = {"pass": "passed", "invalid": "invalid"}.get(row["outcome"], "invalid")
             continue
-        justification = ground(row.get("rule") or "", row.get("expected"), sentences)
+        justification = row["rule"] if row["requirement_ref"] else ground(
+            row.get("rule") or "", row.get("expected"), sentences)
         row["grounding"] = justification
         if row["outcome"] == "exception" and _expects_the_raised_message(row.get("expected"), row.get("output") or ""):
             # The code raised an exception whose message IS the expected value: the reviewer most likely meant
@@ -343,6 +352,7 @@ def aggregate(reviews: list[dict], tests: dict, confirm_probe: Callable[[str], t
                 key = _probe_key(f["probe"])
                 justification = "deterministic reviewer" if trusted else ground(
                     f"{f['title']} {f['detail']}", key[1] if key else None, sentences)
+                f["grounding"] = justification
                 if justification:
                     f["confirmed"], f["evidence_state"] = True, "confirmed"
                     if f["severity"] != "blocking":

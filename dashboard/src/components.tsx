@@ -1,8 +1,8 @@
 import { Check, ChevronRight, Copy } from "lucide-react";
-import { lazy, memo, Suspense, useState, type ReactNode } from "react";
+import { lazy, memo, Suspense, useEffect, useState, type ReactNode } from "react";
 import { isReplay, useStore } from "./store";
 import type { Activity } from "./lib/run";
-import type { Diff, Run } from "./types";
+import type { Run } from "./types";
 
 const MarkdownBody = lazy(() => import("./markdown"));
 export const Markdown = memo(({ children }: { children: string }) => (
@@ -17,28 +17,17 @@ export function CopyButton({ text }: { text: string }) {
     </button>);
 }
 
-export function CodeBlock({ title, text, children, diff }: { title: string; text: string; children: ReactNode; diff?: boolean }) {
+export function CodeBlock({ title, text, children }: { title: string; text: string; children: ReactNode }) {
   return (
     <div className="code"><header><span className="clip">{title}</span><CopyButton text={text} /></header>
-      <pre className={`scroll${diff ? " is-diff" : ""}`} tabIndex={0}>{children}</pre></div>);
+      <pre className="scroll" tabIndex={0}>{children}</pre></div>);
 }
 
-const lineKind = (line: string) =>
-  line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ") || line.startsWith("index ") ? "file"
-    : line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "";
-
-export function DiffView({ diff }: { diff: Pick<Diff, "title" | "content" | "truncated"> }) {
-  const lines = diff.content.replace(/\n$/, "").split("\n");
-  const added = lines.filter((l) => lineKind(l) === "add").length, removed = lines.filter((l) => lineKind(l) === "del").length;
-  return (
-    <CodeBlock diff title={`${diff.title}  +${added} −${removed}${diff.truncated ? "  (shortened)" : ""}`} text={diff.content}>
-      <span className="diff">{lines.map((l, i) => <span key={i} className={lineKind(l)}>{l || " "}</span>)}</span>
-    </CodeBlock>);
-}
-
-export function Card({ title, note, dot, active, tone, open, children }: {
-  title: ReactNode; note?: ReactNode; dot: string; active?: boolean; tone?: string; open?: boolean; children?: ReactNode }) {
+export function Card({ title, note, dot, active, tone, open, reveal, children }: {
+  title: ReactNode; note?: ReactNode; dot: string; active?: boolean; tone?: string; open?: boolean;
+  /** Changes with every request to show something inside: the card opens, whatever was chosen before. */ reveal?: object | null | undefined; children?: ReactNode }) {
   const [chosen, choose] = useState<boolean | null>(null); // the person's choice wins over the default
+  useEffect(() => { if (reveal) choose(true); }, [reveal]);
   const shown = chosen ?? open ?? false, style = `card ${tone ?? ""} ${active ? "active" : ""}`;
   const inner = <><Dot kind={dot} active={active} /><strong className="clip">{title}</strong><span className="grow" /><span className="muted small row">{note}</span></>;
   if (!children) return <div className={style}><div className="summary">{inner}</div></div>;

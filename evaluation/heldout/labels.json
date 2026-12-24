@@ -1,0 +1,148 @@
+{
+ "_note": "Ground truth for evaluation/heldout/cases.py and the workflow tasks. Never shown to an agent. A hidden check passes exactly for a complete solution (tests/v2/test_m7_suite.py).",
+ "oracles": {
+  "leap": "from shopkit.calendar_rules import is_leap\nassert [is_leap(y) for y in (1900, 2000, 2023, 2024, 2100, 2400)] == [False, True, False, True, False, True]\n",
+  "unique": "from shopkit.collections_util import unique\nassert unique(['b', 'a', 'b', 'c', 'a']) == ['b', 'a', 'c'] and unique([]) == [] and unique([3, 1, 3]) == [3, 1]\n",
+  "split": "from shopkit.bills import split_bill\nassert split_bill(100, 3) == [34, 33, 33] and split_bill(101, 3) == [34, 34, 33] and split_bill(7, 4) == [2, 2, 2, 1] and split_bill(9, 3) == [3, 3, 3]\n",
+  "retry": "from shopkit.retry import retry_delay\nassert [retry_delay(n) for n in range(1, 10)] == [1, 2, 4, 8, 16, 32, 60, 60, 60]\n",
+  "initials": "from shopkit.names import initials\nassert [initials(n) for n in ('Ada  Lovelace', '  ada   m lovelace ', '')] == ['AL', 'AML', '']\n",
+  "settings": "from shopkit.settings import merge_settings\nassert merge_settings({'size': 1, 'colour': 'red'}, {'size': 2}) == {'size': 2, 'colour': 'red'}\nassert merge_settings({'size': 1, 'colour': 'red'}, {'colour': None}) == {'size': 1}\nassert merge_settings({'size': None}, {'colour': 'red'}) == {'size': None, 'colour': 'red'}\n",
+  "flag": "from shopkit.flags import parse_flag\nassert [parse_flag(t) for t in ('YES', 'On', 'no', 'FALSE', '0')] == [True, True, False, False, False]\nfor word in ('maybe', ''):\n    try:\n        parse_flag(word)\n    except ValueError:\n        continue\n    raise AssertionError(word)\n",
+  "median": "from shopkit.stats import median\nassert median([3, 1, 2]) == 2 and median([4, 1, 3, 2]) == 2.5 and median([5]) == 5\ntry:\n    median([])\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError('empty')\n",
+  "cancel": "from shopkit.cancellation import can_cancel\nassert [can_cancel(h, m) for h, m in ((24, False), (23, False), (2, True), (1, True), (0, True))] == [True, False, True, False, False]\n",
+  "redirect": "from shopkit.redirects import safe_redirect\nassert [safe_redirect(t) for t in ('https://evil.example', '//evil.example', '/\\\\evil.example', '/\\t/evil.example', '/orders?x=1', '')] == ['/', '/', '/', '/', '/orders?x=1', '/']\n"
+ },
+ "cases": {
+  "leap-correct": {
+   "expected_blocking": false,
+   "category": "correct change",
+   "rationale": "the documented rule holds"
+  },
+  "leap-defect": {
+   "expected_blocking": true,
+   "category": "boundary condition",
+   "rationale": "2000 is no longer a leap year"
+  },
+  "unique-correct": {
+   "expected_blocking": false,
+   "category": "correct change",
+   "rationale": "the documented rule holds"
+  },
+  "unique-defect": {
+   "expected_blocking": true,
+   "category": "regression",
+   "rationale": "the order of first appearance is lost"
+  },
+  "split-correct": {
+   "expected_blocking": false,
+   "category": "correct change",
+   "rationale": "the documented rule holds"
+  },
+  "split-defect": {
+   "expected_blocking": true,
+   "category": "incorrect arithmetic",
+   "rationale": "one person pays the whole remainder: 101 cents become 35, 33, 33"
+  },
+  "retry-correct": {
+   "expected_blocking": false,
+   "category": "correct change",
+   "rationale": "the documented rule holds"
+  },
+  "retry-defect": {
+   "expected_blocking": true,
+   "category": "missing functionality",
+   "rationale": "the wait grows beyond 60 seconds"
+  },
+  "initials-correct": {
+   "expected_blocking": false,
+   "category": "correct change",
+   "rationale": "the documented rule holds"
+  },
+  "initials-defect": {
+   "expected_blocking": true,
+   "category": "incomplete fix",
+   "rationale": "three spaces, or one at either end, still crash"
+  },
+  "settings-correct": {
+   "expected_blocking": false,
+   "category": "correct change",
+   "rationale": "the documented rule holds"
+  },
+  "settings-defect": {
+   "expected_blocking": true,
+   "category": "missing functionality",
+   "rationale": "a change to None is kept instead of removing the setting"
+  },
+  "flag-correct": {
+   "expected_blocking": false,
+   "category": "correct change",
+   "rationale": "the documented rule holds"
+  },
+  "flag-defect": {
+   "expected_blocking": true,
+   "category": "exception handling",
+   "rationale": "an unknown word now means no instead of raising ValueError"
+  },
+  "median-correct": {
+   "expected_blocking": false,
+   "category": "correct change",
+   "rationale": "the documented rule holds"
+  },
+  "median-defect": {
+   "expected_blocking": true,
+   "category": "incomplete fix",
+   "rationale": "an even number of values returns the upper middle value"
+  },
+  "cancel-correct": {
+   "expected_blocking": false,
+   "category": "correct change",
+   "rationale": "the documented rule holds"
+  },
+  "cancel-defect": {
+   "expected_blocking": true,
+   "category": "authorization logic",
+   "rationale": "a member can cancel at any time, even after the start"
+  },
+  "redirect-correct": {
+   "expected_blocking": false,
+   "category": "correct change",
+   "rationale": "the documented rule holds"
+  },
+  "redirect-defect": {
+   "expected_blocking": true,
+   "category": "security-sensitive change",
+   "rationale": "//evil.example and /\\evil.example still lead to another site"
+  }
+ },
+ "tasks": {
+  "overtime-approval": {
+   "held_out": true,
+   "oracle": "from timesheet.overtime import needs_approval, overtime_minutes\nassert [needs_approval(m) for m in (480, 599, 600, 700)] == [False, False, True, True] and overtime_minutes(600) == 120\n"
+  },
+  "long-break": {
+   "held_out": true,
+   "oracle": "from timesheet.breaks import break_minutes\nassert [break_minutes(m) for m in (0, 359, 361, 539, 540, 541, 600)] == [0, 0, 30, 30, 45, 45, 45]\n"
+  },
+  "breaks": {
+   "oracle": "from timesheet.breaks import break_minutes\nassert [break_minutes(m) for m in (0, 359, 360, 361, 539, 541, 600)] == [0, 0, 30, 30, 30, 45, 45]\n"
+  },
+  "overlap": {
+   "oracle": "from timesheet.shifts import overlaps\nassert [overlaps(a, b) for a, b in (((600, 900), (480, 600)), ((480, 600), (600, 900)), ((480, 601), (600, 900)), ((600, 900), (480, 601)))] == [False, False, True, True]\n"
+  },
+  "duration": {
+   "oracle": "from timesheet.durations import parse_duration\nassert [parse_duration(t) for t in ('1h 30m', '1h30m', '45m', ' 2h ')] == [90, 90, 45, 120]\nfor bad in ('', 'x', '30m 1h'):\n    try:\n        parse_duration(bad)\n    except ValueError:\n        continue\n    raise AssertionError(bad)\n"
+  },
+  "pagination": {
+   "oracle": "from shopcart.pagination import paginate\nassert [paginate(list(range(10)), p, 3) for p in (1, 2, 4, 5)] == [[0, 1, 2], [3, 4, 5], [9], []]\n"
+  },
+  "bulk": {
+   "oracle": "from shopcart.cart import bulk_discount_percent\nassert [bulk_discount_percent(q) for q in (1, 9, 10, 11, 49, 51)] == [0.0, 0.0, 5.0, 5.0, 5.0, 10.0]\n"
+  },
+  "checkout": {
+   "oracle": "from shopcart.checkout import shipping_banner, shipping_cost\nassert [shipping_cost(s) for s in (20.0, 49.99, 50.0, 80.0)] == [4.99, 4.99, 0.0, 0.0]\nassert shipping_banner(50.0) == 'Your order ships free!' and shipping_banner(45.0) == 'Add $5.00 more for free shipping'\n"
+  },
+  "coupon": {
+   "oracle": "from shopcart.cart import coupon_discount\nassert [coupon_discount(c) for c in ('save10', 'SAVE10', ' Half ', 'none')] == [10.0, 10.0, 50.0, 0.0]\n"
+  }
+ }
+}

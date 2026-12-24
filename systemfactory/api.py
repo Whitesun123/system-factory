@@ -17,14 +17,15 @@ from pydantic import BaseModel, Field
 import time
 
 from . import evidence as evidence_mod
+from . import projects
 from . import reviewers as reviewers_mod
 from .config import Settings, runtime_info
-from .demo import SAMPLES, init_demo_repo
 from .llm import redact_obj
 from .orchestrator import Orchestrator, Worker
 from .roles import ROLE_POLICIES
 from .statemachine import IllegalTransition
 from .v2.api.routes import install as install_dashboard
+from .v2.config.edit import ConfigStore
 from .v2.config.schema import WorkflowConfig
 from .v2.resources.idle import IdleUnloader
 
@@ -35,6 +36,7 @@ LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 class IssueIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     body: str = Field(default="", max_length=20000)
+    project: str | None = Field(default=None, max_length=64)  # a registered project (default: shopcart)
     runtime: Literal["simulated", "ollama"] | None = None
     faults: dict[str, int] = Field(default_factory=dict)
     throttle_ms: int = Field(default=0, ge=0, le=2000)
@@ -63,7 +65,7 @@ def close_streams(app: FastAPI) -> None:
 
 
 def create_app(settings: Settings | None = None, *, start_worker: bool = True,
-               config: WorkflowConfig | None = None, demo: bool = False) -> FastAPI:
+               config: WorkflowConfig | None = None, config_path: Path | None = None, demo: bool = False) -> FastAPI:
     settings = settings or Settings.from_env()
     orch = Orchestrator(settings)
     managed = config is not None and any(p.manage_models for p in config.providers)
@@ -71,7 +73,7 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True,
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        init_demo_repo(settings)  # creates the demo repo only if it does not exist
+        projects.create_all(settings)  # only what does not exist yet
         if start_worker:
             worker.start()
         idle.start()
@@ -128,26 +130,25 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True,
 
     @app.get("/api/samples")
     def samples():
-        return [{"key": k, "label": v["label"], "title": v["title"]} for k, v in SAMPLES.items()]
+        return [{"key": k, "label": v["label"], "title": v["title"], "project": p.id}
+                for p in projects.PROJECTS.values() for k, v in p.samples.items()]
 
     @app.post("/api/issues", status_code=201)
     def submit_issue(issue: IssueIn):
-        wf_id = guard(orch.submit, issue.title, issue.body, source="dashboard", runtime=issue.runtime,
+        wf_id = guard(orch.submit, issue.title, issue.body, project=issue.project, source="dashboard", runtime=issue.runtime,
                       options={"faults": issue.faults, "throttle_ms": issue.throttle_ms})
         return {"workflow_id": wf_id}
 
     @app.post("/api/samples/{key}", status_code=201)
     def submit_sample(key: str, opts: SampleIn | None = None):
-        if key not in SAMPLES:
-            raise HTTPException(404, f"unknown sample {key}")
+        project, s = guard(projects.sample, key)
         opts = opts or SampleIn()
-        s = SAMPLES[key]
         options = {"faults": opts.faults, "throttle_ms": opts.throttle_ms}
         if opts.coder != "default":
             options["coder"] = opts.coder
         if not opts.coder_feedback:
             options["coder_feedback"] = False
-        wf_id = guard(orch.submit, s["title"], s["body"], source=f"sample:{key}", runtime=opts.runtime,
+        wf_id = guard(orch.submit, s["title"], s["body"], project=project.id, source=f"sample:{key}", runtime=opts.runtime,
                       options=options, budget={"max_iterations": opts.max_iterations} if opts.max_iterations else None)
         return {"workflow_id": wf_id}
 
@@ -219,5 +220,6 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True,
         record = guard(orch.retry, wf_id, "dashboard")
         return {"state": orch.store.workflow(wf_id)["state"], "retry": record}
 
-    install_dashboard(app, orch, app.state.models, config=config, demo=demo)
+    install_dashboard(app, orch, app.state.models, config=ConfigStore(config, config_path, settings.data_dir / "configurations"),
+                      demo=demo)
     return app

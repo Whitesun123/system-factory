@@ -953,8 +953,9 @@ class Store:
 
     def add_review(self, wf_id: int, iteration: int, review: dict, *,
                    settle: Callable[[sqlite3.Connection], str | None] | None = None,
-                   evidence: tuple[str, str, str] | None = None) -> None:
-        """A panel review becomes reusable only when its charge and evidence have committed."""
+                   evidence: tuple[str, str, str] | None = None, given: dict | None = None) -> int:
+        """A panel review becomes reusable only when its charge and evidence have committed. `given` identifies what the
+        reviewer was shown (candidate commit and input digest). Returns the review's id."""
         with self.tx(wf_id) as c:
             if review.get("llm_call_id") is not None:
                 self._scope(c, "llm_calls", review["llm_call_id"])
@@ -976,9 +977,10 @@ class Store:
             if evidence:
                 step, title, content = evidence
                 data = {"iteration": iteration, "verdict": review["verdict"], "simulated": review["simulated"],
-                        "review_id": _rowid(cur), "call_id": call_id}
+                        "review_id": _rowid(cur), "call_id": call_id, **(given or {})}
                 c.execute("INSERT INTO evidence(workflow_id, step, kind, title, content, data, created_at)"
                           " VALUES (?,?,?,?,?,?,?)", (wf_id, step, "review", title, content, json.dumps(data), _now()))
+            return _rowid(cur)
 
     def get_reviews(self, wf_id: int, iteration: int | None = None) -> list[dict]:
         q, args = "SELECT * FROM reviews WHERE workflow_id = ?", [wf_id]
@@ -1036,15 +1038,15 @@ class Store:
             r["ok"] = bool(r["ok"])
         return out
 
-    def add_test_run(self, wf_id: int, rec: dict) -> None:
+    def add_test_run(self, wf_id: int, rec: dict) -> int:
         with self.tx(wf_id) as c:
-            c.execute("INSERT INTO test_runs(workflow_id, iteration, step, purpose, command, commit_sha, exit_code,"
+            return _rowid(c.execute("INSERT INTO test_runs(workflow_id, iteration, step, purpose, command, commit_sha, exit_code,"
                       " timed_out, passed, failed, errors, summary, seconds, output_tail, created_at, backend, image,"
                       " attempt_row, role) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (wf_id, rec.get("iteration"), rec["step"], rec["purpose"], rec["command"], rec.get("commit_sha"),
                        rec["exit_code"], int(rec.get("timed_out", False)), rec.get("passed"), rec.get("failed"),
                        rec.get("errors"), rec.get("summary"), rec["seconds"], rec.get("output_tail"), _now(),
-                       rec.get("backend"), rec.get("image"), rec.get("attempt_row"), rec.get("role")))
+                       rec.get("backend"), rec.get("image"), rec.get("attempt_row"), rec.get("role"))))
 
     def get_test_runs(self, wf_id: int) -> list[dict]:
         with self._conn() as c:

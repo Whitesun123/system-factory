@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import time
 
+from . import receipts
 from . import reviewers as reviewers_mod
 from .context import PermanentError, StepContext
 from .ledger import Ledger, overruns
-from .role_support import accumulated_probes, pytest_summary, run_probe, scan_diff
+from .role_support import accumulated_probes, pytest_summary, scan_diff
 
 # ------------------------------------------------------------------ quality gate
 CRITERIA_CHECKS = [("fails on the base", "repro_fails_on_base"), ("passes after", "repro_passes"),
@@ -43,7 +44,12 @@ def quality_gate(ctx: StepContext) -> dict:
     repro = ctx.run_pytest(test_rel)
     suite = ctx.run_pytest()
     probes = accumulated_probes(its)
-    probe_results = [run_probe(ctx, p, tag="gate")[0] for p in probes]
+    proposed = [c["probe"] for c in (data["reproduce"].get("qa") or {}).get("checks", []) if c["probe"] not in probes]
+    replayed = receipts.replay(receipts.Runner(ctx, "gate"), final["n"], [*probes, *proposed], "quality_gate")
+    receipts.record(ctx, "Quality gate: stored checks run again", replayed)
+    results = [r.state == "passed" for r in replayed]
+    probe_results, proposed_results = results[:len(probes)], results[len(probes):]
+    inspected = set((final.get("feedback") or {}).get("inspected_reviews", {})) & {r["reviewer"] for r in final_reviews}
     sec = scan_diff(ctx, f"{data['reproduce']['commit']}..HEAD")
     budget = wf["budget"]
     # the accounting view admission uses (review H7), including the loop-time limit over the loop's own span
@@ -55,6 +61,8 @@ def quality_gate(ctx: StepContext) -> dict:
         "repro_passes": (repro.ok, f"reproduction test re-run on {head[:10]}: {pytest_summary(repro.output)}"),
         "suite_passes": (suite.ok, f"full suite re-run: {pytest_summary(suite.output)}"),
         "review_probes": (all(probe_results), f"{sum(probe_results)}/{len(probes)} probes from review feedback pass"),
+        **({"proposed_checks": (all(proposed_results), f"{sum(proposed_results)}/{len(proposed)} further checks of the "
+                                                       "tester pass")} if proposed else {}),
         "scope": (not any(f["rule"] in ("tests-modified", "out-of-scope") for f in sec["findings"]),
                   f"changed files: {', '.join(sec['files_changed'])}"),
         "security": (sec["passed"], f"{len(sec['findings'])} scanner finding(s), none high" if sec["passed"]
@@ -64,8 +72,9 @@ def quality_gate(ctx: StepContext) -> dict:
                                  f"{final['blocking_count']} unresolved blocking finding(s) after evidence confirmation"),
         "independent_reviews": (len(final_reviews) >= ctx.settings.min_reviewers,
                                 f"{len(final_reviews)} independent reviews completed in the final iteration"),
-        "reviews_inspected_change": (len((final.get("feedback") or {}).get("inspected_reviews", {})) >= ctx.settings.min_reviewers,
-                                     f"{len((final.get('feedback') or {}).get('inspected_reviews', {}))} review(s) did "
+        "reviews_same_candidate": receipts.same_input(final_reviews, receipts.review_inputs(ctx.store, ctx.wf_id), head),
+        "reviews_inspected_change": (len(inspected) >= ctx.settings.min_reviewers,
+                                     f"{len(inspected)} review(s) did "
                                      "observable work on the change (executed checks, located findings or a "
                                      "deterministic technique)"),
         "no_unresolved_evidence": ((final.get("feedback") or {}).get("unresolved_count", 0) == 0,

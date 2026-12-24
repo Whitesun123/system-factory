@@ -28,7 +28,7 @@ import tokenize
 import warnings
 from typing import TYPE_CHECKING, Callable, Mapping, Protocol
 
-from .loop import parse_unified_diff
+from .loop import NOT_A_LITERAL, parse_unified_diff
 from .v2.activation import REVIEWERS as V2_REVIEWERS
 
 if TYPE_CHECKING:
@@ -495,7 +495,7 @@ def _validate_check(check: dict, inventory: list[dict]) -> tuple[str | None, str
                 f"{exc_name}: ...\n"), None
     try:
         value = ast.literal_eval(expected)
-    except (ValueError, SyntaxError):
+    except NOT_A_LITERAL:
         value = expected  # an unquoted text result: compare as a string
     # Always emit the single-line repr of the value: a multi-line literal could otherwise smuggle extra
     # `>>> ...` lines (i.e. arbitrary code) into the doctest.

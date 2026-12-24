@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import projects
 from .config import Settings, runtime_info
 from .demo import SAMPLES, init_demo_repo
 from .orchestrator import Orchestrator, Worker
@@ -133,10 +134,14 @@ def _db_command(settings: Settings, args: argparse.Namespace) -> None:
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="systemfactory", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
-    sp = sub.add_parser("init-demo", help="create the separate buggy demo repository")
-    sp.add_argument("--force", action="store_true", help="recreate demo repo and worktrees")
+    sp = sub.add_parser("init-demo", help="create the repositories of the registered projects")
+    sp.add_argument("--project", choices=list(projects.PROJECTS), help="only this one")
+    sp.add_argument("--force", action="store_true",
+                    help=f"recreate one project's repository and its worktrees (default: {projects.DEFAULT})")
+    sub.add_parser("projects", help="list the registered projects, their pinned base commits and sample tasks")
     sp = sub.add_parser("submit", help="submit an issue")
-    sp.add_argument("--sample", choices=sorted(SAMPLES))
+    sp.add_argument("--sample", choices=sorted(projects.sample_keys()))
+    sp.add_argument("--project", choices=list(projects.PROJECTS), help="with --title: the project to work on")
     sp.add_argument("--title")
     sp.add_argument("--body", default="")
     sp.add_argument("--fault", action="append", metavar="STEP=N",
@@ -218,6 +223,8 @@ def main(argv: list[str] | None = None) -> None:
     sp = sub.add_parser("export", help="write a sanitized evidence package for a workflow")
     sp.add_argument("id", type=int)
     sp.add_argument("--out", help="output directory (default: <data>/evidence/wf-<id>)")
+    from .v2.evaluation.command import add_parser as add_evaluate
+    add_evaluate(sub)
     args = p.parse_args(argv)
     reconfigure = getattr(sys.stdout, "reconfigure", None)  # absent when stdout is redirected to a non-TTY wrapper
     if reconfigure is not None:
@@ -238,7 +245,7 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(str(e))
         print(f"Dashboard: http://{args.host}:{args.port}/app/{'?mode=demo' if args.demo else ''}   "
               f"classic: http://{args.host}:{args.port}/", flush=True)
-        app = create_app(settings, config=config, demo=args.demo)
+        app = create_app(settings, config=config, config_path=args.config, demo=args.demo)
 
         class Server(uvicorn.Server):
             def handle_exit(self, sig, frame) -> None:
@@ -249,7 +256,15 @@ def main(argv: list[str] | None = None) -> None:
                               timeout_graceful_shutdown=3)).run()
         return
     if args.cmd == "init-demo":
-        print(init_demo_repo(settings, force=args.force))
+        if args.force or args.project:
+            print(projects.create(settings, projects.get(args.project or projects.DEFAULT), force=args.force))
+        else:
+            print("\n".join(projects.create_all(settings)))
+        return
+    if args.cmd == "projects":
+        for project in projects.PROJECTS.values():
+            print(f"{project.id}: {project.summary}\n  base {project.base_commit[:10]}, image {project.image}, "
+                  f"tests: python {' '.join(project.test_command)}\n  samples: {', '.join(project.samples)}")
         return
     if args.cmd == "runtime":
         print(json.dumps(runtime_info(settings), indent=2))
@@ -278,10 +293,17 @@ def main(argv: list[str] | None = None) -> None:
         from .v2.config.command import run as config_command
         sys.exit(config_command(args.action, args.file, settings, args.max_output_tokens))
 
+    if args.cmd == "evaluate":
+        from .v2.evaluation.command import run as run_evaluate
+        sys.exit(run_evaluate(args, settings))
+
     orch = Orchestrator(settings)
     if args.cmd == "submit":
         if args.sample:
-            s = SAMPLES[args.sample]
+            project, s = projects.sample(args.sample)
+            if args.project not in (None, project.id):
+                sys.exit(f"sample {args.sample} belongs to project {project.id}")
+            args.project = project.id
             title, body, source = s["title"], s["body"], f"sample:{args.sample}"
         elif args.title:
             title, body, source = args.title, args.body, "cli"
@@ -296,7 +318,7 @@ def main(argv: list[str] | None = None) -> None:
             options["reviewers"] = [r.strip() for r in args.reviewers.split(",") if r.strip()]
         budget = {"max_iterations": args.max_iterations} if args.max_iterations else None
         try:
-            wf_id = orch.submit(title, body, source=source, options=options, budget=budget, runtime=args.runtime,
+            wf_id = orch.submit(title, body, project=args.project, source=source, options=options, budget=budget, runtime=args.runtime,
                                 config=load_config(Path(args.config)) if args.config else None)
         except ValueError as e:
             sys.exit(f"not submitted: {e}")

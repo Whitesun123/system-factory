@@ -13,16 +13,23 @@ EvidenceState = Literal[
 
 @dataclass(frozen=True, slots=True)
 class Receipt:
+    """One check and its result. `None` means not known or not applicable, never "fine"."""
     check_id: str
-    artifact: Artifact
-    source: Role
+    step: str
+    iteration: int
+    source: str  # the reviewer, the tester, or the step that ran a stored check again
+    review_id: int | None
     state: EvidenceState
-    requirement_ref: str | None
-    output_ref: str | None
-    backend: Literal["docker", "trusted-fixture"] | None
-    image_digest: str | None
+    call: str | None
+    expected: str | None
+    requirement_ref: str | None  # see `requirements_index`; None: not traceable to any requirement
+    reason: str | None
+    commit: str | None  # the candidate the check ran on
+    backend: str | None
+    image: str | None
     exit_code: int | None
     timed_out: bool
+    test_run_ids: tuple[int, ...]  # empty: the check was refused and never ran
 
 
 @dataclass(frozen=True, slots=True)

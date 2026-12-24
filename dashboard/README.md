@@ -30,14 +30,18 @@ A value nobody measured is shown as unavailable or a dash, not as zero.
 | `src/store.ts` | State, commands and the live connection |
 | `src/lib/run.ts` | What a run looked like at a moment; every view uses it |
 | `src/lib/stream.ts` | Event stream: order, duplicates, reconnection |
+| `src/lib/route.ts`, `diff.ts`, `filter.ts` | Addresses of workflows and findings, reading a change, the workflow filter |
 | `src/live/` | Agent network, activity view, hardware monitor, timeline |
 | `src/neural/` | The activity network: `topology` builds it from a model's `shape`, `signals` and `lifecycle` turn events into light and model changes, `moment` is all the renderer (`live/BrainScene`) knows. What it means: [model telemetry](../docs/v2/MODEL_TELEMETRY.md) |
-| `src/views/` | Sidebar, conversation, composer, workflow cards, approval, pages |
+| `src/views/` | Sidebar, conversation, composer, workflow cards, findings, changes, approval, configuration, pages |
 | `../systemfactory/v2/api/` | Server side: run view, stream, chat, conversations, demonstration |
 
 ## Rules to keep
 
 - The server decides which actions are possible and checks every one again. An approval names the exact result that was shown.
+- Nothing can be decided while the page is disconnected.
+- The configuration page only recombines what the operator's file allows. It needs a server started with `--config FILE`.
+- Colours are tokens at the top of `src/styles.css`, one set per theme. `src/theme.test.ts` checks their contrast.
 - Chat never runs code or starts a workflow.
 - Prompts, workflow replies and model reasoning are not sent to the page.
 - Model output is rendered as text and Markdown without HTML or remote images.

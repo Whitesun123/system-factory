@@ -19,6 +19,7 @@ from systemfactory.v2.activation import activate, load_allowance
 from systemfactory.v2.api.chat import Chat
 from systemfactory.v2.api.conversations import Conversations
 from systemfactory.v2.api.runs import _call_span, _sent_seconds
+from systemfactory.v2.config.edit import ConfigStore
 from systemfactory.v2.config.load import ConfigError, parse, snapshot
 from systemfactory.v2.config.schema import WorkflowConfig
 from systemfactory.v2.providers.service import connect, manager_for, verifier
@@ -528,7 +529,7 @@ def test_a_workflow_with_three_models_switches_between_coder_and_reviewers(basal
 # ---- chat
 def test_chat_loads_its_model_and_a_stop_during_the_load_is_followed_up(basalt, tmp_path):
     models = ModelActivity()
-    chat = Chat(Conversations(tmp_path / "chat.db"), config(basalt.url), models)
+    chat = Chat(Conversations(tmp_path / "chat.db"), ConfigStore(config(basalt.url)), models)
     ident = chat.conversations.create("t", None)["id"]
     basalt.load_seconds = 4.0
     parts = chat.send(ident, "hi", "coder", ())

@@ -6,7 +6,7 @@ describe("stateAt", () => {
   it("shows nothing that happened later than the moment", () => {
     const run = aRun({ state: "awaiting_approval", updated_at: 200, finished_at: 200, messages: [{ id: "m", from: "controller", to: "coder", at: 110, kind: "task", label: "" }],
       reviews: [{ id: 1, at: 150, iteration: 1, agent: "reviewer:a", verdict: "approve", summary: "", model: null, simulated: 1, findings: [] }],
-      iterations: [{ n: 1, status: "passed", commit: null, decision: "pass", reason: "r", blocking: 0, started_at: 110, finished_at: 160, summary: null, checks: [{ name: "c", ok: true, note: null }], feedback: [{ title: "f", severity: "blocking", file: null, sources: null, probe: null }] }] });
+      iterations: [{ n: 1, status: "passed", commit: null, decision: "pass", reason: "r", blocking: 0, started_at: 110, finished_at: 160, summary: null, checks: [{ name: "c", ok: true, note: null }], feedback: [{ title: "f", severity: "blocking", file: null, sources: null, probe: null, id: "F1", line: null, states: [], check_ids: [] }] }] });
     const early = stateAt(run, 120);
     expect([early.state, early.reviews.length, early.iterations[0]!.decision, early.iterations[0]!.feedback, early.iterations[0]!.checks]).toEqual(["running", 0, null, [], []]);
     expect(stateAt(run, 105).iterations).toEqual([]);

@@ -14,12 +14,13 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from ... import projects
 from ...config import PROJECT_ROOT
-from ...demo import SAMPLES
 from ...evidence import Sanitizer
 from ...orchestrator import Orchestrator
 from ...statemachine import IllegalTransition
 from ..activation import activate
+from ..config.edit import ConfigStore
 from ..config.load import ConfigError, digest
 from ..config.schema import WorkflowConfig
 from ..contracts import Profile
@@ -27,6 +28,7 @@ from ..providers.service import connect
 from ..resources import model_facts
 from ..resources.model_activity import ModelActivity, State
 from ..resources.telemetry import Telemetry
+from . import configuration, evaluations
 from .chat import Chat
 from .conversations import Conversations
 from .demo import demo_run
@@ -70,6 +72,7 @@ class RunIn(BaseModel):
     """A workflow a person asked for. `configured` uses the operator's configuration; a client cannot supply one."""
     mode: Literal["simulated", "configured"]
     sample: str | None = None
+    project: str | None = Field(default=None, max_length=64)  # a registered project; a sample decides its own
     title: str = Field(default="", max_length=200)
     body: str = Field(default="", max_length=20_000)
     profile: Profile | None = None
@@ -77,7 +80,7 @@ class RunIn(BaseModel):
     throttle_ms: int = Field(default=0, ge=0, le=2000)
 
 
-def install(app: FastAPI, orch: Orchestrator, models: ModelActivity, *, config: WorkflowConfig | None = None, demo: bool = False) -> None:
+def install(app: FastAPI, orch: Orchestrator, models: ModelActivity, *, config: ConfigStore, demo: bool = False) -> None:
     api = APIRouter(prefix="/api/v2")
     talks = Conversations(orch.settings.data_dir / "conversations.db")
     chat = Chat(talks, config, models)
@@ -88,10 +91,11 @@ def install(app: FastAPI, orch: Orchestrator, models: ModelActivity, *, config: 
 
     @api.get("/session")
     def session() -> dict[str, Any]:
-        return {"version": app.version, "demo": demo, "configured": config is not None, "at": time.time(),
+        return {"version": app.version, "demo": demo, "configured": config.current is not None, "at": time.time(),
                 "project": orch.settings.demo_repo.name, "config": providers.summary(),
-                "samples": [{"key": k, "label": v["label"], "title": v["title"], "body": v["body"]}
-                            for k, v in SAMPLES.items()]}
+                "projects": [{"id": p.id, "summary": p.summary} for p in projects.PROJECTS.values()],
+                "samples": [{"key": k, "project": p.id, "label": v["label"], "title": v["title"], "body": v["body"]}
+                            for p in projects.PROJECTS.values() for k, v in p.samples.items()]}
 
     @api.get("/stream")
     async def stream(request: Request, after: int | None = None,
@@ -116,7 +120,7 @@ def install(app: FastAPI, orch: Orchestrator, models: ModelActivity, *, config: 
 
     @api.post("/runs", status_code=201)
     def start(r: RunIn) -> dict[str, Any]:
-        return _guard(_start, orch, talks, config, r)
+        return _guard(_start, orch, talks, config.current, r)
 
     @api.get("/demo")
     def demonstration() -> dict[str, Any]:
@@ -146,6 +150,8 @@ def install(app: FastAPI, orch: Orchestrator, models: ModelActivity, *, config: 
         except OSError:
             return {"report": None}
 
+    configuration.install(api, config, _guard)
+    evaluations.install(api, orch.settings.data_dir)
     _conversation_routes(api, talks, chat, orch.settings.demo_repo.name)
     app.include_router(api)
     _pages(app)
@@ -199,11 +205,11 @@ def _conversation_routes(api: APIRouter, talks: Conversations, chat: Chat, proje
 
 def _start(orch: Orchestrator, talks: Conversations, config: WorkflowConfig | None, r: RunIn) -> dict[str, Any]:
     if r.sample is not None:
-        if r.sample not in SAMPLES:
-            raise KeyError(f"unknown sample {r.sample}")
-        title, body, source = SAMPLES[r.sample]["title"], SAMPLES[r.sample]["body"], f"sample:{r.sample}"
+        project, chosen_sample = projects.sample(r.sample)
+        title, body, source = chosen_sample["title"], chosen_sample["body"], f"sample:{r.sample}"
+        ident: str | None = project.id
     else:
-        title, body, source = r.title, r.body, "dashboard"
+        title, body, source, ident = r.title, r.body, "dashboard", r.project
     if r.conversation is not None:
         talks.get(r.conversation)
     options = {"throttle_ms": r.throttle_ms} if r.throttle_ms else {}
@@ -211,9 +217,9 @@ def _start(orch: Orchestrator, talks: Conversations, config: WorkflowConfig | No
         if config is None:
             raise ConfigError("no model configuration is loaded: start the server with --config FILE")
         chosen = config.model_copy(update={"profile": r.profile}) if r.profile else config
-        wf_id = orch.submit(title, body, source=source, config=chosen, options=options)
+        wf_id = orch.submit(title, body, project=ident, source=source, config=chosen, options=options)
     else:
-        wf_id = orch.submit(title, body, source=source, runtime="simulated", options=options)
+        wf_id = orch.submit(title, body, project=ident, source=source, runtime="simulated", options=options)
     if r.conversation is not None:
         talks.add_message(r.conversation, "run", title.strip(), workflow_id=wf_id)
     return {"id": wf_id}
@@ -237,9 +243,13 @@ def _clean(text: str) -> str:
 class _Providers:
     """The operator's configuration as the dashboard may see it, with the last observation of each endpoint."""
 
-    def __init__(self, config: WorkflowConfig | None, models: ModelActivity, data_dir: Path):
-        self.config, self.models, self.data_dir = config, models, data_dir
+    def __init__(self, store: ConfigStore, models: ModelActivity, data_dir: Path):
+        self.store, self.models, self.data_dir = store, models, data_dir
         self.seen: dict[str, dict[str, Any]] = {}
+
+    @property
+    def config(self) -> WorkflowConfig | None:
+        return self.store.current
 
     def summary(self) -> dict[str, Any] | None:
         if self.config is None:

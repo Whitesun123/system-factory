@@ -8,5 +8,5 @@ export const span = (id: string, who: string, kind: Span["kind"], start: number,
 export const aRun = (more: Partial<Run> = {}): Run => ({
   id: 1, origin: "live", title: "t", source: "s", project: "p", kind: "bug", state: "running", step: null, mode: "simulated", execution: null,
   profile: null, labels: [], actions: [], created_at: 100, started_at: 101, finished_at: null, updated_at: 101, error: null, budget: null,
-  usage: null, body: "", spans: [], messages: [], events: [], iterations: [], reviews: [], approvals: [], cursor: 0, diffs: [], decision: null,
+  usage: null, body: "", spans: [], messages: [], events: [], iterations: [], reviews: [], approvals: [], cursor: 0, diffs: [], receipts: [], decision: null,
   agents: [agent("controller", "control", null), agent("coder", "coder"), agent("panel", "control"), agent("reviewer:a", "reviewer", "panel"), agent("coder#1", "session", "coder", { iteration: 1, since: 110 })], ...more });

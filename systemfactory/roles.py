@@ -8,23 +8,21 @@ the role registry and the names other modules import.
 """
 from __future__ import annotations
 
-import ast
 import doctest
 import re
-import time
 from pathlib import Path
 from typing import Any
 
-from . import artifact, gitops, loop, repair, reproduction, worktrees
+from . import artifact, gitops, loop, proposals, receipts, repair, reproduction, requirements_index, search_coder, worktrees
 from . import reviewers as reviewers_mod
-from .context import BlockedError, PermanentError, StepContext, TransientError
+from .context import BlockedError, PermanentError, StepContext
 from .ledger import overruns
 from .sandbox import GIT_LOCK, Workspace
 from .statemachine import IT
 from .role_support import (  # noqa: F401  re-exported: evaluation and tests import these from roles
     BUG_ACCEPTANCE_CRITERIA, REPRO_TEMPLATE, _legacy_worktree, _previous_iterations, _targets_contents,
     accumulated_probes, base_contents, commit_all, extract_example, prose, pytest_summary, repo_python_files, reset_worktree,
-    run_probe, scan_diff, scan_diff_text, worktree_owner)
+    run_probe, scan_diff, scan_diff_text, start_commit, worktree_owner)
 from .review_panel import _ReviewTools, review_bundle, review_panel  # noqa: F401
 from .gate import CRITERIA_CHECKS, _base_failure_check, quality_gate  # noqa: F401
 
@@ -32,9 +30,10 @@ from .gate import CRITERIA_CHECKS, _base_failure_check, quality_gate  # noqa: F4
 ROLE_POLICIES = {
     "triage": {"reads": ["issue", "repo file list"], "writes": [], "commands": []},
     "requirements": {"reads": ["issue", "triage"], "writes": [], "commands": []},
-    "architecture": {"reads": ["issue", "prd", "repo file list"], "writes": [], "commands": []},
+    "architecture": {"reads": ["issue", "prd", "repo file list", "function signatures"], "writes": [],
+                     "commands": ["LLM API (if a planner is configured)"]},
     "infra": {"reads": ["repo"], "writes": ["data/worktrees/wf-<id>"], "commands": ["git worktree"]},
-    "qa": {"reads": ["worktree"], "writes": ["tests/test_issue_*.py"], "commands": ["python -m pytest", "git commit"]},
+    "qa": {"reads": ["worktree"], "writes": ["tests/test_issue_*.py"], "commands": ["python -m pytest", "python <accepted checks>", "git commit", "LLM API (if a tester is configured)"]},
     "coding": {"reads": ["worktree", "review feedback"], "writes": ["<plan.target_files only>"],
                "commands": ["python <repro test>", "python <feedback probes>", "python -m pytest", "git commit"]},
     "review-panel": {"reads": ["diff", "requirements", "test evidence", "previous iterations"], "writes": [],
@@ -131,6 +130,9 @@ def plan(ctx: StepContext) -> dict:
     wf = ctx.wf
     triage_out = wf["data"]["triage"]
     targets = triage_out["components"]
+    proposal = _model_plan(ctx, targets) if proposals.assigned(ctx, "planner") else None
+    if proposal:
+        targets = list(proposal["targets"])
     if not targets:
         raise BlockedError("Could not locate affected source files from the issue; a human must point to the code.")
     steps = (["Create isolated git worktree on branch sf/wf-%d" % ctx.wf_id,
@@ -147,8 +149,41 @@ def plan(ctx: StepContext) -> dict:
            "test_strategy": "fail-before / pass-after reproduction test + full regression suite",
            "risks": ["Search-based repair can overfit a single example; the human reviewer must judge the diff."],
            "planner": "template planner v1 (deterministic)"}
-    ctx.evidence("plan", "Implementation plan", "\n".join(f"{i + 1}. {s}" for i, s in enumerate(steps)))
+    if proposal:
+        out.update(planner=f"{proposal['provider']}/{proposal['model']} (targets and risks; checked by rules)",
+                   criteria=proposal["criteria"], risks=[*out["risks"], *proposal["risks"]], proposal=proposal)
+    ctx.evidence("plan", "Implementation plan", f"Planner: {out['planner']}\n" +
+                 "\n".join(f"{i + 1}. {s}" for i, s in enumerate(steps)), **({"proposal": proposal} if proposal else {}))
     return out
+
+
+def _base_files(ctx: StepContext, paths: list[str]) -> dict[str, str]:
+    repo, commit = ctx.wf["repo"], start_commit(ctx)
+    return {p: ctx.git.out(repo, "show", f"{commit}:{p}") for p in paths}
+
+
+def _requirements(ctx: StepContext, files: dict[str, str]) -> list[requirements_index.Requirement]:
+    wf = ctx.wf
+    tracked = ctx.git.out(wf["repo"], "ls-tree", "--name-only", start_commit(ctx)).splitlines()
+    readme = _base_files(ctx, ["README.md"])["README.md"] if "README.md" in tracked else None
+    return requirements_index.index(wf["issue_title"], wf["issue_body"], wf["data"].get("requirements", {}), files, readme)
+
+
+def _model_plan(ctx: StepContext, suggested: list[str]) -> dict:
+    """A configured planner names the target files. The rules in `proposals` decide whether its plan counts."""
+    sources = [f for f in repo_python_files(ctx) if proposals.is_source(f)]
+    files = _base_files(ctx, sources)
+    known = _requirements(ctx, {})
+    listing = "\n".join(f"- {path}" + "".join(f"\n    {f['signature']}" for f in
+                                             reviewers_mod.function_inventory({path: text})) for path, text in files.items())
+    brief = (f"# Issue\n{ctx.wf['issue_title']}\n\n{ctx.wf['issue_body']}\n\n# Requirements\n"
+             f"{proposals.render_requirements(known)}\n\n# Source files and their functions\n{listing}\n\n"
+             f"# Files the issue mentions\n{', '.join(suggested) or '(none found)'}")
+    accepted, source = proposals.ask(ctx, "planner", proposals.PLANNER, brief, proposals.PLAN_SCHEMA,
+                                     lambda data: proposals.check_plan(data, sources, known))
+    ctx.log(f"Plan by {source['provider']}/{source['model']}: {', '.join(accepted.targets)} "
+            f"(serves {', '.join(accepted.criteria)})")
+    return {"targets": list(accepted.targets), "criteria": list(accepted.criteria), "risks": list(accepted.risks), **source}
 
 
 def workspace(ctx: StepContext) -> dict:
@@ -160,7 +195,7 @@ def workspace(ctx: StepContext) -> dict:
     if not base:
         if wf.get("worktree") or wf["data"].get("workspace_owner"):
             raise BlockedError("cannot reuse a workspace without its recorded base")
-        base = ctx.git.out(repo, "rev-parse", "HEAD")
+        base = ctx.git.out(repo, "rev-parse", start_commit(ctx))
         ctx.store.update_workflow(ctx.wf_id, base_commit=base)  # persist before worktree creation
     owner = worktree_owner(ctx)
     with gitops.worktree_lock(ctx.settings, ctx.wf_id), gitops.repo_lock(ctx.settings, repo), GIT_LOCK:
@@ -216,8 +251,39 @@ def reproduce(ctx: StepContext) -> dict:
     commit = commit_all(ctx, [test_rel], f"test: reproduce issue #{issue_id}\n\nGenerated by System Factory QA role.")
     record["test_blob"] = ctx.git.out(ctx.worktree, "rev-parse", f"{commit}:{test_rel}")
     ctx.log(f"Reproduced: {outcome.reason}; {test_rel} committed as checkpoint {commit[:10]}")
-    return {"test_path": test_rel, "commit": commit, "base_failure": pytest_summary(res.output),
-            "baseline": pytest_summary(baseline.output), "reproduction": record}
+    out = {"test_path": test_rel, "commit": commit, "base_failure": pytest_summary(res.output),
+           "baseline": pytest_summary(baseline.output), "reproduction": record}
+    return {**out, "qa": _model_checks(ctx)} if proposals.assigned(ctx, "qa") else out
+
+
+def _model_checks(ctx: StepContext) -> dict:
+    """A configured tester proposes checks. Accepted ones are run on the unchanged code here, judged with the reviewers'
+    checks in every iteration and re-run by the gate. Neither coder nor reviewers are shown them in advance."""
+    targets = ctx.data["plan"]["target_files"]
+    files = _base_files(ctx, targets)
+    known = _requirements(ctx, files)
+    brief = (f"# Issue\n{ctx.wf['issue_title']}\n\n{ctx.wf['issue_body']}\n\n# Requirements\n"
+             f"{proposals.render_requirements(known)}\n\n" + "\n\n".join(
+                 f"# {path} (before the fix)\n```python\n{text}\n```" for path, text in files.items()))
+    accepted, source = proposals.ask(ctx, "qa", proposals.TESTER, brief, proposals.CHECKS_SCHEMA,
+                                     lambda data: proposals.check_checks(
+                                         data, files, known, ctx.data["requirements"].get("expected_behavior", [])),
+                                     partial=True)
+    rows = []
+    for check in accepted:
+        ok, output = run_probe(ctx, check.probe, tag="qa-base")
+        rows.append({**check.to_record(), "id": loop.probe_id(check.probe), "on_base": loop.classify_probe(ok, output)})
+    usable = [r for r in rows if r["on_base"] not in ("probe-error", "invalid")]
+    source["refused"] += [f"{r['call']} cannot be run: {r['on_base']}" for r in rows if r not in usable]
+    if not usable:
+        raise BlockedError("Escalated: none of the tester's checks can be run on the code: " + "; ".join(source["refused"]))
+    failing = sum(r["on_base"] != "pass" for r in usable)
+    ctx.evidence("checks", f"Checks proposed by {source['provider']}/{source['model']}", "\n\n".join(
+        [f"{r['id']} [{r['requirement_ref']}] on the unchanged code: {r['on_base']}\n{r['probe']}" for r in usable]
+        + [f"refused: {p}" for p in source["refused"]]), accepted=len(usable), refused=len(source["refused"]))
+    ctx.log(f"Tester {source['provider']}/{source['model']}: {len(usable)} check(s) accepted ({failing} fail on the "
+            f"unchanged code), {len(source['refused'])} refused")
+    return {"checks": usable, **source}
 
 
 # ------------------------------------------------------------------ loop step 1: coding (revision-aware)
@@ -231,8 +297,6 @@ def coding(ctx: StepContext) -> dict:
     n = it["n"]
     data = wf["data"]
     checkpoint = data["reproduce"]["commit"]
-    targets = data["plan"]["target_files"]
-    test_rel = data["reproduce"]["test_path"]
     history = _previous_iterations(ctx, n)
     prev = history[-1] if history else None
     coder = wf["options"].get("coder", "simulated-repair")
@@ -253,88 +317,8 @@ def coding(ctx: StepContext) -> dict:
         from . import coders
         return coders.run(ctx, n=n, prev=prev, fb=fb, strategy=strategy, base=base, probes=probes,
                           rejected=rejected, checkpoint=checkpoint)
-    identifiers, _ = repair.identifiers_in_example(extract_example(wf["issue_body"]) or "")
-    for p in probes:
-        identifiers |= repair.identifiers_in_example(p)[0]
-    identifiers |= set(fb.get("focus", {}).get("functions", []))
-    priority = fb.get("focus", {}).get("lines", {})
-    tier = min(ctx.attempt, max(repair.TIERS))
-    throttle = wf["options"].get("throttle_ms", 0) / 1000
-    ws = ctx.workspace(targets)  # the coding role may write ONLY the planned source files
-    base_contents = _targets_contents(ctx, targets)
-    probe_file = None
-    if probes:
-        d = ctx.settings.data_dir / "probes" / f"wf-{ctx.wf_id}"
-        d.mkdir(parents=True, exist_ok=True)
-        probe_file = d / f"iteration-{n}-required.txt"
-        probe_file.write_text("\n".join(p.strip() + "\n" for p in probes), encoding="utf-8")
-
-    def candidate_fp(cand: repair.Candidate) -> str:
-        return loop.fingerprint({**base_contents, cand.file: cand.new_text})
-
-    def evaluate(cand: repair.Candidate) -> dict:
-        ctx.charge(candidate_evals=1)
-        if throttle:
-            end = time.time() + throttle
-            while time.time() < end:
-                ctx.check_stop()
-                time.sleep(0.02)
-        r = ctx.run_python(test_rel, timeout=20)
-        if not r.ok:
-            return {"accepted": False, "repro": "fail"}
-        if probe_file is not None:
-            pr = ctx.run_python("-c", loop.PROBE_RUNNER, str(probe_file), timeout=20)
-            if not pr.ok:
-                return {"accepted": False, "repro": "pass", "feedback_probes": "fail"}
-        s = ctx.run_pytest()
-        return {"accepted": s.ok, "repro": "pass", "feedback_probes": "pass" if probes else "-",
-                "suite": "pass" if s.ok else "fail"}
-
-    budget = wf["budget"].get("max_candidate_evals", 400) - wf["usage"].get("candidate_evals", 0)
-    mode = "fresh implementation" if not prev else (
-        "ignoring feedback (stubborn test double)" if stubborn else
-        f"revision of iteration {prev['n']} ({strategy}) with {len(fb.get('items', []))} feedback item(s), "
-        f"{len(probes)} required probe(s), {len(rejected)} rejected solution(s) excluded")
-    ctx.log(f"Iteration {n}, attempt {ctx.attempt}: {mode}; repair tier {tier} "
-            f"({repair.TIERS[tier]['scope']}, ops={repair.TIERS[tier]['ops']}) over {targets}")
-    result = repair.search(ws.read_text, ws.write_text, targets, identifiers, tier, evaluate, ctx.check_stop,
-                           max_evals=max(budget, 0), priority_lines=priority,
-                           skip=(lambda c: candidate_fp(c) in rejected) if rejected else None)
-    table = "\n".join(f"{t['file']} {t['candidate']}: repro={t.get('repro')} feedback={t.get('feedback_probes', '-')}"
-                      f" suite={t.get('suite', '-')}" for t in result.tried) or "(no candidates generated)"
-    ctx.evidence("repair_search", f"Iteration {n} attempt {ctx.attempt}: tier {tier} search, "
-                 f"{len(result.tried)} candidates", table, tier=tier, found=result.found, iteration=n,
-                 localisation=result.localisation)
-    if not result.found:
-        if result.localisation.get("budget_exhausted"):
-            raise PermanentError("budget exhausted: candidate evaluation budget used up")
-        msg = (f"Tier {tier} search ({repair.TIERS[tier]['scope']}) evaluated {len(result.tried)} candidates; "
-               f"none passed repro + suite" + (" + review probes" if probes else ""))
-        if tier >= max(repair.TIERS) and prev is not None:
-            reason = f"No progress: could not produce a revision that satisfies the review feedback. {msg}"
-            ctx.defer_iteration(n, IT.STALLED, decision="stalled", decision_reason=reason)
-            ctx.defer_data("escalation", {"iteration": n, "reason": reason, "open_feedback": fb.get("items", [])})
-            raise BlockedError(f"Escalated to a human after iteration {n}: {reason}")
-        raise TransientError(msg)
-    cand = result.candidate
-    if cand is None:
-        raise PermanentError("repair search reported success without a candidate")
-    commit = commit_all(ctx, [cand.file], f"fix: {wf['issue_title']} (issue #{wf['issue_id']}, iteration {n})\n\n"
-                        f"Simulated search-based repair, tier {tier}: {cand.file} {cand.description}."
-                        + (f"\nAddresses review feedback: {', '.join(i['id'] for i in fb.get('items', []))}."
-                           if fb else ""))
-    diff = ctx.git.out(ctx.worktree, "diff", f"{checkpoint}..HEAD", "--", *targets)
-    fp = loop.fingerprint(_targets_contents(ctx, targets))
-    patch = {"file": cand.file, "mutation": cand.description, "tier": tier, "coder": coder,
-             "strategy": strategy, "base": base, "addressed": [i["id"] for i in fb.get("items", [])],
-             "required_probes": len(probes), "candidates_evaluated": len(result.tried),
-             "skipped_rejected": result.localisation.get("skipped_rejected", 0)}
-    ctx.defer_iteration(n, base=base, commit=commit, fingerprint=fp, patch=patch)
-    ctx.evidence("patch", f"Iteration {n} patch (cumulative vs. repro commit)", diff, iteration=n,
-                 file=cand.file, mutation=cand.description, fingerprint=fp)
-    ctx.log(f"Iteration {n}: patch {cand.file} {cand.description}; committed {commit[:10]} (fingerprint {fp[:10]})")
-    return {"agent": f"{coder} (deterministic, not an LLM)", "iteration": n, **patch, "commit": commit,
-            "fingerprint": fp}
+    return search_coder.run(ctx, n=n, prev=prev, fb=fb, strategy=strategy, base=base, probes=probes, rejected=rejected,
+                            checkpoint=checkpoint)
 
 
 # ------------------------------------------------------------------ loop step 2: deterministic tests
@@ -354,9 +338,11 @@ def testing(ctx: StepContext) -> dict:
     ctx.evidence("test_run", f"Iteration {n}: full regression suite", suite.output[-4000:],
                  exit_code=suite.exit_code, summary=pytest_summary(suite.output), commit=head, iteration=n)
     probes: list[dict[str, Any]] = []
-    for src in accumulated_probes(_previous_iterations(ctx, n)):
-        ok, output = run_probe(ctx, src, tag=f"iteration-{n}")
-        probes.append({"id": loop.probe_id(src), "source": src, "passed": ok, "output": output[-1500:]})
+    runner = receipts.Runner(ctx, f"iteration-{n}")
+    replayed = receipts.replay(runner, n, accumulated_probes(_previous_iterations(ctx, n)), "testing")
+    for src, runs in runner.runs.items():
+        probes.append({"id": loop.probe_id(src), "source": src, "passed": runs[-1].ok, "output": runs[-1].output[-1500:]})
+    receipts.record(ctx, f"Iteration {n}: confirmed checks run again", replayed)
     if probes:
         ctx.evidence("test_run", f"Iteration {n}: probes from earlier review feedback",
                      "\n".join(f"{p['id']}: {'PASS' if p['passed'] else 'FAIL'}\n{p['source']}" for p in probes),
@@ -375,32 +361,24 @@ def testing(ctx: StepContext) -> dict:
 
 # ------------------------------------------------------------------ loop step 4: aggregation + decision
 def authoritative_requirements(ctx: StepContext, files_after: dict[str, str]) -> list[str]:
-    """The texts a reviewer's expectation must be traceable to: issue, PRD, docstrings, README. Docstrings come from
-    the code BEFORE the patch: a coder that rewrites documentation to match its own behaviour cannot ground it."""
+    """The texts a reviewer's expectation must be traceable to: issue, PRD, docstrings, README."""
+    return [text for _, text in requirement_entries(ctx, files_after)]
+
+
+def requirement_entries(ctx: StepContext, files_after: dict[str, str]) -> list[requirements_index.Requirement]:
+    """The same with references. Docstrings come from the code BEFORE the patch: a coder that rewrites documentation to
+    match its own behaviour cannot ground it."""
     wf = ctx.wf
     try:
         readme = ctx.workspace([]).read_text("README.md")
     except (FileNotFoundError, PermissionError, OSError):
         readme = None
-    return requirement_texts(wf["issue_title"], wf["issue_body"], wf["data"].get("requirements", {}),
-                             base_contents(ctx, sorted(files_after)), readme)
+    return requirements_index.index(wf["issue_title"], wf["issue_body"], wf["data"].get("requirements", {}),
+                                    base_contents(ctx, sorted(files_after)), readme)
 
 
 def requirement_texts(title: str, body: str, prd: dict, files_after: dict[str, str], readme: str | None) -> list[str]:
-    texts = [title, prose(body), *prd.get("acceptance_criteria", []),
-             *[f"{e['call']} {e['expected']}" for e in prd.get("expected_behavior", [])]]
-    for src in files_after.values():
-        try:
-            tree = ast.parse(src)
-        except SyntaxError:
-            continue
-        for node in [tree, *[n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]]:
-            doc = ast.get_docstring(node)
-            if doc:
-                texts.append(doc)
-    if readme:
-        texts.append(readme)
-    return texts
+    return [text for _, text in requirements_index.index(title, body, prd, files_after, readme)]
 
 
 def feedback(ctx: StepContext) -> dict:
@@ -410,9 +388,13 @@ def feedback(ctx: StepContext) -> dict:
     reviews = wf["data"]["review"]["reviews"]
     files_after = wf["data"]["review"].get("files_after") or {}
     changed_functions = {f["function"] for f in reviewers_mod.function_inventory(files_after)}
-    agg = loop.aggregate(reviews, it["tests"], lambda src: run_probe(ctx, src, tag=f"confirm-{n}"),
-                         requirements=authoritative_requirements(ctx, files_after),
+    known = requirement_entries(ctx, files_after)
+    runner = receipts.Runner(ctx, f"confirm-{n}")
+    proposed = (wf["data"]["reproduce"].get("qa") or {}).get("checks", [])
+    tester = [{"reviewer": receipts.TESTER, "verdict": "checks", "inspects": False, "checks": proposed}] if proposed else []
+    agg = loop.aggregate([*reviews, *tester], it["tests"], runner, requirements=[text for _, text in known],
                          changed_functions=changed_functions or None, changed_files=set(files_after))
+    receipts.record(ctx, f"Iteration {n}: checks and their results", receipts.for_feedback(runner, n, agg, known, reviews))
     history = _previous_iterations(ctx, n)
     first = (history[0] if history else it)["started_at"]
     decision, reason = loop.assess_progress(

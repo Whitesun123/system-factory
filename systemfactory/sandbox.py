@@ -52,6 +52,7 @@ def scrubbed_env(extra: dict | None = None, gitconfig: Path | None = None) -> di
         "PYTHONUTF8": "1",
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_NO_REPLACE_OBJECTS": "1",    # a commit ID always means the content it was computed from
     })
     if gitconfig is not None:
         env["GIT_CONFIG_GLOBAL"] = str(gitconfig)

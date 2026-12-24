@@ -1,12 +1,11 @@
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Markdown } from "../components";
 import { api } from "../lib/api";
 import { clock, count, gib, NONE, words } from "../lib/format";
 import { attempt, setSettings, useStore, type Settings, refreshFacts } from "../store";
 import type { ProviderState } from "../types";
 
-const Page = ({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) => (
+export const Page = ({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) => (
   <main className="center"><div className="page scroll"><div className="column"><header className="row spread"><h1>{title}</h1>{action}</header>{children}</div></div></main>);
 
 function useProviders() {
@@ -25,13 +24,13 @@ export function Models() {
     <Page title="Models" action={button}><DemoNote />
       {state && !state.config && <NoConfig />}
       {state?.config && <><p className="muted">{words(state.config.profile)} profile. State is known only after a check, which reads the provider's model list and starts nothing.</p>
-        <div className="table-wrap scroll"><table className="table"><thead><tr><th>Model</th><th>Role</th><th>Used as</th><th>Quantization</th><th>Context</th><th>Memory</th><th>State</th><th /></tr></thead>
+        <div className="table-wrap scroll"><table className="table"><thead><tr><th>Model</th><th>Role</th><th>Used as</th><th>Quantization</th><th>Context</th><th>Memory</th><th>State</th></tr></thead>
           <tbody>{state.targets.map((t, i) => (
             <tr key={i}><td><strong>{t.model}</strong><div className="faint small">{t.provider}</div></td><td>{words(t.role)}</td><td>{words(t.use)}{t.reasons.length > 0 && <div className="faint small">when {t.reasons.map((r) => r.replaceAll("_", " ")).join(", ")}</div>}</td>
               <td>{t.observed?.quantization ?? t.quantization ?? NONE}</td><td className="num">{count(t.context_limit)}{t.observed?.context_tokens && t.observed.context_tokens !== t.context_limit && <div className="faint small">model: {count(t.observed.context_tokens)}</div>}</td>
-              <td className="num">{t.memory_mib === null ? "Not measured" : `${gib(t.memory_mib)} GiB`}{t.memory_source && <div className="faint small">{words(t.memory_source)}</div>}</td><td>{t.observed ? words(t.observed.residency) : NONE}</td>
-              <td><span className="row"><button className="button" disabled title="Planned for M4.3">Load</button><button className="button" disabled title="Planned for M4.3">Unload</button></span></td></tr>))}</tbody></table></div></>}
-      <p className="note">Loading and unloading models from here is planned for M4.3. Until then, use your model server.</p>
+              <td className="num">{t.memory_mib === null ? "Not measured" : `${gib(t.memory_mib)} GiB`}{t.memory_source && <div className="faint small">{words(t.memory_source)}</div>}</td><td>{t.observed ? words(t.observed.residency) : NONE}</td></tr>))}</tbody></table></div></>}
+      {state?.config && <p className="note">{state.management === "automatic" ? "System Factory loads a model when a step needs it, one at a time, and unloads only what it loaded itself. By hand: "
+        : "Your model server decides what is loaded. System Factory does not load or unload models with this configuration. "}{state.management === "automatic" && <code>python -m systemfactory models load --config FILE --role ROLE</code>}</p>}
     </Page>);
 }
 
@@ -50,17 +49,13 @@ export function Providers() {
     </Page>);
 }
 
-export function Benchmarks() {
-  const [report, set] = useState<string | null | undefined>(undefined);
-  useEffect(() => { void attempt(() => api.benchmarks()).then((r) => set(r?.report ?? null)); }, []);
-  return <Page title="Benchmarks" action={<button className="button" disabled title="Planned for M7">Run a benchmark</button>}><p className="note">This is the recorded evaluation of version 1. It is history, not a measurement of the current models. New benchmarks are planned for M7.</p>{report ? <Markdown>{report}</Markdown> : <p className="muted">{report === undefined ? "Loading the report." : "No recorded report was found."}</p>}</Page>;
-}
-
 export function SettingsPage() {
   const s = useStore((x) => x.settings), session = useStore((x) => x.session);
   const choice = <K extends keyof Settings>(key: K, options: [Settings[K], string][]) => <div className="segmented" role="group">{options.map(([v, name]) => <button key={String(v)} aria-pressed={s[key] === v} onClick={() => setSettings({ [key]: v })}>{name}</button>)}</div>;
   return (
     <Page title="Settings"><div>
+      <Field name="Theme" note="The live views stay dark in both themes: their light is drawn on a dark ground.">{choice("theme", [["dark", "Dark"], ["light", "Light"], ["system", "Follow Windows"]])}</Field>
+      <Field name="Changes" note="In a narrow window a change is always shown in one column.">{choice("diff", [["unified", "One column"], ["split", "Side by side"]])}</Field>
       <Field name="3D quality" note="Automatic draws less while a local model uses the GPU. Low resource always draws less and shows fewer particles.">{choice("quality", [["auto", "Automatic"], ["high", "High"], ["low", "Low resource"]])}</Field>
       <Field name="Neurons in the activity view" note="More neurons show more structure and use a little more GPU memory.">{choice("density", [["light", "8,000"], ["standard", "22,000"], ["dense", "40,000"]])}</Field>
       <Field name="Motion" note="Reduced motion stops rotation, pulses and transitions.">{choice("motion", [["system", "Follow Windows"], ["reduced", "Reduced"], ["full", "Full"]])}</Field>

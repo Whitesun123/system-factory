@@ -10,6 +10,7 @@ from typing import Any
 from ...evidence import Sanitizer, review_view
 from ...orchestrator import Orchestrator
 from ...statemachine import STEP, TRANSITIONS, WF
+from . import checks
 
 RUN_FORMAT = 1
 TEXT_LIMIT = 4_000
@@ -71,6 +72,7 @@ def run_view(orch: Orchestrator, wf_id: int) -> dict[str, Any]:
            "spans": spans, "messages": _messages(records), "events": _events(records["events"]),
            "iterations": [_iteration(i) for i in records["iterations"]],
            "reviews": [_review(r) for r in records["reviews"]],
+           "receipts": checks.receipts(evidence, records["tests"], _short),
            "approvals": [{k: a.get(k) for k in ("decision", "actor", "comment", "ts")} for a in records["approvals"]],
            "cursor": records["events"][-1]["id"] if records["events"] else 0}
     out = clean(run)
@@ -266,16 +268,13 @@ def _iteration(i: dict) -> dict[str, Any]:
             "checks": [{"name": name, "ok": tests.get(key), "note": _short(tests.get(note))} for name, key, note in (
                 ("Reproduction test", "repro_passed", "repro_summary"), ("Full suite", "suite_passed", "suite_summary"),
                 ("Checks from feedback", "probes_passed", ""), ) if tests],
-            "feedback": [{"title": _short(f.get("title")), "severity": f.get("severity"),
-                          "file": (f.get("location") or {}).get("file"), "sources": f.get("sources"),
-                          "probe": _short((f.get("probes") or [None])[0])} for f in feedback.get("items") or []]}
+            "feedback": checks.feedback(feedback.get("items") or [], _short)}
 
 
 def _review(v: dict) -> dict[str, Any]:
     return {"id": v["id"], "at": v["created_at"], "iteration": v["iteration"], "agent": f"reviewer:{v['reviewer']}", "verdict": v["verdict"],
             "summary": _short(v["summary"]), "model": v["model"], "simulated": v["simulated"],
-            "findings": [{k: _short(f.get(k)) if isinstance(f.get(k), str) else f.get(k)
-                          for k in ("severity", "title", "detail", "file", "line")} for f in v["findings"]]}
+            "findings": checks.findings(v, _short)}
 
 
 def _short(value: Any, *, tail: bool = False) -> Any:

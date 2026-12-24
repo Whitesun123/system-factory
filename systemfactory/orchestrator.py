@@ -22,12 +22,11 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import artifact as artifact_mod
-from . import gitops
+from . import gitops, projects
 from . import reviewers as reviewers_mod
 from . import worktrees
 from .config import Settings
 from .context import BlockedError, PermanentError, StepContext, TransientError
-from .demo import SAMPLES
 from .roles import ROLES
 from .sandbox import Cancelled, Git, StepTimeout
 from .statemachine import IT, ITERATION_OPEN, LOOP_STEPS, PIPELINES, STEP, WF, IllegalTransition
@@ -39,7 +38,6 @@ from .v2.control import policy as policy_mod
 from .v2.resources.model_activity import ModelActivity
 
 log = logging.getLogger(__name__)
-BUILTIN_SAMPLE_BODIES = frozenset(s["body"] for s in SAMPLES.values())
 # steps that read or change the worktree: they run under its cross-process lock
 WORKTREE_STEPS = frozenset({"workspace", "reproduce", "coding", "testing", "review", "feedback", "quality_gate"})
 
@@ -72,9 +70,9 @@ class Orchestrator:
         self.git = Git(settings.empty_gitconfig, timeout=settings.command_timeout_seconds)
 
     # ------------------------------------------------------------------ intake
-    def submit(self, title: str, body: str, *, repo: Path | str | None = None, source: str = "manual",
-               options: dict | None = None, budget: dict | None = None, runtime: str | None = None,
-               trust: str | None = None, config: WorkflowConfig | None = None) -> int:
+    def submit(self, title: str, body: str, *, repo: Path | str | None = None, project: str | None = None,
+               source: str = "manual", options: dict | None = None, budget: dict | None = None,
+               runtime: str | None = None, trust: str | None = None, config: WorkflowConfig | None = None) -> int:
         """Validate the effective policy, then create the workflow. Raises ValueError before creating anything.
 
         `trust="trusted-fixture"` is a Python-only declaration for test doubles and fixtures: it permits the
@@ -83,8 +81,18 @@ class Orchestrator:
 
         `config` is a loaded v2 configuration (host-trusted: the CLI and Python callers only). It decides runtime,
         roles, targets and limits; the workflow stores it and runs from that snapshot.
+
+        `project` names a registered project (default: the first one). Its work starts from the reviewed base commit.
+        `repo` is for Python callers with a repository of their own.
         """
-        repo = Path(repo or self.settings.demo_repo)
+        if repo and project:
+            raise ValueError("name a registered project or a repository, not both")
+        registered: projects.Project | None = projects.get(project or projects.DEFAULT)
+        if repo:
+            repo = Path(repo)
+            registered = projects.at(self.settings, repo)
+        else:
+            repo = projects.get(project or projects.DEFAULT).repo(self.settings)
         requested = dict(options or {})
         if runtime and requested.get("runtime") and requested["runtime"] != runtime:
             raise ValueError(f"runtime {runtime!r} contradicts options.runtime {requested['runtime']!r}")
@@ -103,13 +111,16 @@ class Orchestrator:
         if unsafe:
             raise ValueError(f"target repository has Git configuration that can run host programs or is not "
                              f"recognised: {', '.join(unsafe)}")
+        stale = projects.problem(self.git, repo, registered) if registered else None
+        if stale:
+            raise ValueError(stale)
         defaults = activation.defaults if activation else self.settings.runtime_options(runtime)
         policy = policy_mod.resolve(policy_mod.Request(
             runtime=runtime, requested=requested, defaults=defaults,
             host_reviewers=tuple(self.settings.reviewers), host_execution=self.settings.execution,
             min_reviewers=self.settings.min_reviewers, declared_trust=trust,
-            builtin_fixture=self._is_builtin_fixture(repo, body),
-            inactive=activation.inactive if activation else ()), reviewers_mod.execution_of)
+            builtin_fixture=self._is_builtin_fixture(registered, body),
+            inactive=(*activation.inactive, *activation.proposers) if activation else ()), reviewers_mod.execution_of)
         options = policy.apply(policy_mod.merge_options(defaults, requested))
         record = options["policy"]
         note = (f"Effective policy: mode={record['mode']}, coder={record['coder']['adapter']} "
@@ -122,7 +133,9 @@ class Orchestrator:
         return self.store.create_workflow(title.strip(), body, str(repo), source=source, options=options,
                                           budget=activation.budget if activation else
                                           {**self.settings.default_budget, **(budget or {})},
-                                          steps=[PIPELINES["bug"][0]], data={"provenance": source_provenance()},
+                                          steps=[PIPELINES["bug"][0]], data={"provenance": source_provenance(),
+                                                                             "project": registered.record() if registered
+                                                                             else None},
                                           note=(note, record))
 
     @staticmethod
@@ -136,13 +149,10 @@ class Orchestrator:
             raise ValueError(f"the v2 configuration decides {', '.join(named)}; change the configuration instead")
         return activate(config, os.environ)
 
-    def _is_builtin_fixture(self, repo: Path, body: str) -> bool:
-        """A built-in sample issue (exact body) on the managed demo repository: the only automatic trusted input."""
-        try:
-            managed = repo.resolve() == self.settings.demo_repo.resolve()
-        except OSError:
-            return False
-        return managed and body in BUILTIN_SAMPLE_BODIES
+    @staticmethod
+    def _is_builtin_fixture(project: projects.Project | None, body: str) -> bool:
+        """A built-in sample issue (exact body) on the pinned base of its own project: the only automatic trusted input."""
+        return project is not None and any(body == s["body"] for s in project.samples.values())
 
     # ------------------------------------------------------------------ execution
     def run_workflow(self, wf_id: int, lease: Lease | None = None) -> str:

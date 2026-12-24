@@ -219,6 +219,12 @@ def ollama_body(model: str, messages: list[dict], *, schema: dict | None, option
     return body
 
 
+def _seconds(d: dict[str, Any], key: str) -> float | None:
+    """A duration that the server left out is unknown, not zero."""
+    value = _count(d, key)
+    return None if value is None else value / 1e9
+
+
 def ollama_result(d: Any, *, what: str) -> ChatResult:
     """An /api/chat reply. A reply without text content was still generated and counted: it settles with its usage
     and is then unusable model output (malformed), never a crash that leaves the call open."""
@@ -232,8 +238,8 @@ def ollama_result(d: Any, *, what: str) -> ChatResult:
                       model=served if isinstance(served, str) and served else None,
                       input_tokens=_count(d, "prompt_eval_count"), output_tokens=_count(d, "eval_count"),
                       total_seconds=(_count(d, "total_duration") or 0) / ns,
-                      load_seconds=(_count(d, "load_duration") or 0) / ns,
-                      eval_seconds=(_count(d, "eval_duration") or 0) / ns,
+                      load_seconds=_seconds(d, "load_duration"),
+                      eval_seconds=_seconds(d, "eval_duration"),
                       raw_meta={k: d.get(k) for k in ("done_reason", "created_at")})
 
 

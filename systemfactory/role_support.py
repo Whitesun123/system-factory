@@ -35,8 +35,14 @@ def prose(body: str) -> str:
     return re.sub(r"```.*?```", "", body, flags=re.S).strip()
 
 
+def start_commit(ctx: StepContext) -> str:
+    """Where work starts: the recorded base, the pinned base of a registered project, or the repository's HEAD."""
+    wf = ctx.wf
+    return wf.get("base_commit") or (wf["data"].get("project") or {}).get("base_commit") or "HEAD"
+
+
 def repo_python_files(ctx: StepContext) -> list[str]:
-    files = ctx.git.out(ctx.wf["repo"], "ls-files").splitlines()
+    files = ctx.git.out(ctx.wf["repo"], "ls-tree", "-r", "--name-only", start_commit(ctx)).splitlines()
     return [f for f in files if f.endswith(".py") and not f.startswith("tests/")]
 
 
@@ -144,14 +150,20 @@ def accumulated_probes(history: list[dict]) -> list[str]:
 
 def run_probe(ctx: StepContext, source: str, tag: str = "probe") -> tuple[bool, str]:
     """Execute a doctest-format probe against the worktree in the sandbox."""
+    ok, output, _ = execute_probe(ctx, source, tag)
+    return ok, output
+
+
+def execute_probe(ctx: StepContext, source: str, tag: str) -> tuple[bool, str, int]:
+    """The same, with the id of the recorded execution."""
     d = ctx.settings.data_dir / "probes" / f"wf-{ctx.wf_id}"
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"{tag}-{loop.probe_id(source)}.txt"
     path.write_text(source, encoding="utf-8")
     image = ctx.backend.image_ref()
     res = ctx.run_python("-c", loop.PROBE_RUNNER, str(path), timeout=20)
-    ctx.receipt(res, purpose=f"probe:{tag}", command=f"probe {loop.probe_id(source)}", image=image)
-    return res.ok, res.output
+    row = ctx.receipt(res, purpose=f"probe:{tag}", command=f"probe {loop.probe_id(source)}", image=image)
+    return res.ok, res.output, row
 
 
 def scan_diff(ctx: StepContext, rng: str) -> dict:

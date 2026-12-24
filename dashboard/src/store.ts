@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import { api, ApiError, type StartRun } from "./lib/api";
+import { NO_FILTER, type RunFilter } from "./lib/filter";
+import { fromHash, toHash, type Page, type Spot } from "./lib/route";
 import { range, stateAt, type RunState } from "./lib/run";
 import { connect, type Connection } from "./lib/stream";
 import * as feed from "./neural/feed";
@@ -10,11 +12,11 @@ export type Mode = "live" | "demo";
 export type LiveView = "network" | "activity" | "hardware" | "timeline";
 export type Quality = "auto" | "high" | "low";
 export type Density = "light" | "standard" | "dense";
-export type Page = { kind: "conversation"; id: string | null } | { kind: "run"; id: number }
-  | { kind: "models" } | { kind: "providers" } | { kind: "benchmarks" } | { kind: "settings" };
+export type { Page, Spot } from "./lib/route";
+export type Theme = "system" | "light" | "dark";
 /** `null` follows the present; otherwise a recorded moment is replayed. */
 export interface Playback { runId: number; at: number; playing: boolean; speed: number }
-export interface Settings { quality: Quality; density: Density; motion: "system" | "reduced" | "full"; actor: string }
+export interface Settings { quality: Quality; density: Density; motion: "system" | "reduced" | "full"; actor: string; theme: Theme; diff: "unified" | "split" }
 
 const HISTORY = 600;
 export const STALE_SECONDS = 10;
@@ -23,7 +25,15 @@ const saved = <T,>(key: string, fallback: T): T => {
 };
 
 interface State {
-  mode: Mode; page: Page; view: LiveView; selected: string | null; session: Session | null; connection: Connection;
+  mode: Mode; page: Page; view: LiveView;
+  /** The place inside the shown workflow that a link or a button points at. */
+  spot: Spot | null; filter: RunFilter;
+  /** Comments being written for a decision, by workflow, with the result each was written for. They survive a lost connection and a changed page. */
+  comments: Record<number, { text: string; sha: string | null }>;
+  /** In a narrow window the list covers the page, and the live panel is a drawer. */
+  list: boolean; drawer: boolean; selected: string | null; session: Session | null; connection: Connection;
+  /** Everything shown was read again since the connection came back. Decisions wait for it. */
+  synced: boolean;
   lastSeen: number | null; clockOffset: number; readings: Reading[]; runs: RunHead[]; loaded: Record<number, Run>;
   demo: Run | null; conversations: ConversationHead[]; talks: Record<string, Conversation>;
   /** What providers said about their models in this session of the server, and what is known of their architecture. */
@@ -32,9 +42,9 @@ interface State {
 }
 export const useStore = create<State>(() => ({
   mode: new URLSearchParams(location.search).get("mode") === "demo" ? "demo" : "live",
-  page: { kind: "conversation", id: null }, view: "network", selected: null, session: null, connection: "connecting",
+  page: { kind: "conversation", id: null }, spot: null, filter: NO_FILTER, comments: {}, list: false, drawer: false, view: "network", selected: null, session: null, connection: "connecting", synced: false,
   lastSeen: null, clockOffset: 0, readings: [], runs: [], loaded: {}, demo: null, conversations: [], talks: {}, drafts: {},
-  modelLog: [], facts: [], playback: null, compose: "workflow", visit: 0, notice: null, settings: saved<Settings>("sf-settings", { quality: "auto", density: "standard", motion: "system", actor: "" }),
+  modelLog: [], facts: [], playback: null, compose: "workflow", visit: 0, notice: null, settings: saved<Settings>("sf-settings", { quality: "auto", density: "standard", motion: "system", actor: "", theme: "dark", diff: "unified" }),
 }));
 const { getState: get, setState: set } = useStore;
 
@@ -125,6 +135,7 @@ export async function loadRun(id: number): Promise<void> {
   await newest(`run ${id}`, () => api.run(id), (run) => set((s) => ({ loaded: { ...s.loaded, [id]: run } })));
 }
 export const refreshFacts = () => newest("facts", api.facts, ({ models }) => set({ facts: models })).catch(() => undefined);
+export const refreshSession = () => attempt(async () => { const session = await api.session(); set({ session }); });
 const refreshTalks = () => newest("talks", api.conversations, (conversations) => set({ conversations }));
 export async function loadTalk(id: string): Promise<void> {
   await newest(`talk ${id}`, () => api.conversation(id), (talk) => set((s) => ({ talks: { ...s.talks, [id]: talk } })));
@@ -139,32 +150,55 @@ function changed(id: number): void {
     pending.clear();
     flush = undefined;
     const wanted = ids.filter((i) => i in get().loaded || i === focusedId(get()));
-    await Promise.allSettled([refreshRuns(), ...wanted.map(loadRun)]);
+    if (!settled(await Promise.allSettled([refreshRuns(), ...wanted.map(loadRun)]))) set({ synced: false }); // read again soon
   }, 150);
 }
-async function reloadAll(clear = false): Promise<void> {
+const settled = (all: PromiseSettledResult<unknown>[]) => all.every((r) => r.status === "fulfilled");
+/** Only a complete read that began after the connection came back makes the page current. */
+let syncing: object | null = null;
+async function sync(clear = false): Promise<void> {
+  const mine = syncing = {};
+  const complete = await reloadAll(clear);
+  if (syncing !== mine) return;
+  syncing = null;
+  if (get().connection === "live") set({ synced: complete });
+}
+/** True if every workflow shown was read. */
+async function reloadAll(clear: boolean): Promise<boolean> {
   const s = get(), page = s.page, talk = page.kind === "conversation" && page.id ? [page.id] : [];
   const runs = new Set([...Object.keys(s.loaded).map(Number), ...(page.kind === "run" ? [page.id] : [])]);
-  if (clear) set({ loaded: {}, runs: [], talks: {}, playback: s.mode === "demo" ? s.playback : null }); // another database: nothing held here is true of it
-  await Promise.allSettled([refreshRuns(), refreshTalks(), ...[...runs].map(loadRun), ...talk.map(loadTalk)]);
+  if (clear) set({ loaded: {}, runs: [], comments: {}, talks: {}, playback: s.mode === "demo" ? s.playback : null }); // another database: nothing held here is true of it
+  const [read] = await Promise.all([Promise.allSettled([refreshRuns(), ...[...runs].map(loadRun)]), Promise.allSettled([refreshTalks(), ...talk.map(loadTalk)])]);
+  return settled(read);
+}
+
+/** Shows what the address names, without adding to the history. An address we do not know shows the start page. */
+function follow(): void {
+  const mode = new URLSearchParams(location.search).get("mode") === "demo" ? "demo" : "live";
+  if (mode !== get().mode) enter(mode); // the browser's back button leads across the two
+  if (mode === "demo") return;
+  const { page, spot } = fromHash(location.hash) ?? { page: { kind: "conversation", id: null } as Page, spot: null };
+  if (toHash(page, spot) !== toHash(get().page, get().spot)) open(page, spot);
 }
 
 export function start(): () => void {
   void attempt(async () => {
     const session = await api.session();
     set({ session });
-    if (session.demo && !new URLSearchParams(location.search).has("mode")) setMode("demo");
+    if (session.demo && !/^#\/./.test(location.hash) && !new URLSearchParams(location.search).has("mode")) setMode("demo");
   });
   if (get().mode === "demo") setMode("demo");
+  else follow();
+  addEventListener("popstate", follow);
   void attempt(() => Promise.all([refreshRuns(), refreshTalks()]));
   void api.history().then(({ readings }) => set((s) => ({ readings: s.readings.length ? s.readings : readings })), () => undefined);
   const close = connect("/api/v2/stream", {
-    connection: (connection) => { if (connection === "disconnected") feed.interrupted(now()); set({ connection }); },
+    connection: (connection) => { if (connection === "disconnected") feed.interrupted(now()); if (connection !== "live") syncing = null; set({ connection, synced: false }); },
     hello: (h, first) => {
       set({ clockOffset: h.at - Date.now() / 1000, lastSeen: h.at });
       if (h.reset) feed.reset();
       if (!first) feed.interrupted(h.at);
-      if (!first || h.reset) void reloadAll(h.reset); // whatever changed while we were away
+      void sync(h.reset); // whatever changed while we were away, or between opening the page and this answer
     },
     event: (e) => { set({ lastSeen: now() }); changed(e.workflow_id); },
     run: changed,
@@ -174,22 +208,38 @@ export function start(): () => void {
     progress: feed.progress,
     cells: feed.cells,
   });
-  const fallback = setInterval(() => { if (get().connection !== "live") void reloadAll(); }, 5000);
-  return () => { close(); clearInterval(fallback); };
+  const fallback = setInterval(() => { if (!get().synced && !syncing) void sync(); }, 5000);
+  return () => { close(); clearInterval(fallback); removeEventListener("popstate", follow); };
 }
 
 // ---- commands
 /** `visit` changes when a person opens something, so unsent text never moves to another conversation. */
-export const go = (page: Page) => {
-  set({ page, selected: null, visit: get().visit + 1, ...(get().mode === "live" ? { playback: null } : {}) });
+export const go = (page: Page, spot: Spot | null = null) => {
+  address(page, spot, get().mode === "live" && toHash(page, spot) !== location.hash);
+  open(page, spot);
+};
+function address(page: Page, spot: Spot | null, add: boolean): void {
+  const url = new URL(location.href);
+  url.hash = get().mode === "live" ? toHash(page, spot).slice(1) : "";
+  history[add ? "pushState" : "replaceState"](null, "", url);
+}
+/** Go to a place inside a workflow. The demonstration has no address of its own. */
+export const look = (run: Run, spot: Spot | null) => (run.origin === "demo" ? set({ spot }) : go({ kind: "run", id: run.id }, spot));
+function open(page: Page, spot: Spot | null): void {
+  const before = get().page, same = page.kind === "run" && before.kind === "run" && before.id === page.id;
+  set({ page, spot, list: false, ...(same ? {} : { drawer: false }), ...(same ? {} : { selected: null, visit: get().visit + 1 }), ...(get().mode === "live" && !(same && spot) ? { playback: null } : {}) });
   if (page.kind === "run") void attempt(() => loadRun(page.id));
   if (page.kind === "conversation" && page.id) void attempt(() => loadTalk(page.id!));
-};
+}
 export function setMode(mode: Mode): void {
-  set({ mode, selected: null, playback: null, page: { kind: "conversation", id: null } });
   const url = new URL(location.href);
   url.searchParams.set("mode", mode);
+  url.hash = "";
   history.replaceState(null, "", url);
+  enter(mode);
+}
+function enter(mode: Mode): void {
+  set({ mode, selected: null, playback: null, spot: null, list: false, page: { kind: "conversation", id: null } });
   if (mode === "demo") void attempt(async () => {
     const demo = get().demo ?? await api.demo();
     if (get().mode === "demo") set({ demo, playback: { runId: demo.id, at: 0, playing: true, speed: 1 } });
@@ -204,14 +254,17 @@ export async function act(id: number, action: Action, sha: string | null = null,
   const decision = action === "approve" || action === "reject";
   const done = await attempt(() => api.act(id, action, decision ? { actor: get().settings.actor, comment, artifact_sha256: sha } : undefined));
   await attempt(() => Promise.all([refreshRuns(), loadRun(id)]));
+  if (done !== undefined && decision) writeComment(id, "", null);
   return done !== undefined;
 }
+export const writeComment = (id: number, text: string, sha: string | null) => set((s) => ({ comments: { ...s.comments, [id]: { text, sha } } }));
 export async function ensureTalk(title: string): Promise<string | undefined> {
   const page = get().page;
   if (page.kind === "conversation" && page.id) return page.id;
   const talk = await attempt(() => api.createConversation(title.trim().slice(0, 80) || "New conversation"));
   if (!talk) return undefined;
   set((s) => ({ talks: { ...s.talks, [talk.id]: talk }, page: { kind: "conversation", id: talk.id } }));
+  address(get().page, null, false);
   void refreshTalks();
   return talk.id;
 }
@@ -256,7 +309,7 @@ export async function sendChat(text: string, role: string, attachments: string[]
 export async function removeTalk(id: string): Promise<void> {
   await attempt(() => api.deleteConversation(id));
   const page = get().page;
-  if (page.kind === "conversation" && page.id === id) set({ page: { kind: "conversation", id: null } });
+  if (page.kind === "conversation" && page.id === id) go({ kind: "conversation", id: null });
   await attempt(refreshTalks);
 }
 export async function renameTalk(id: string, title: string): Promise<void> {

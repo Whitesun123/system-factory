@@ -41,6 +41,7 @@ from pathlib import Path
 
 from . import __version__
 from . import artifact as artifact_mod
+from . import receipts
 from .config import PROJECT_ROOT
 from .ledger import Ledger
 from .llm import redact
@@ -49,7 +50,8 @@ from .redaction import CODE_FIELDS, secret_field
 # 1: v1 packages (no format field). 2: frozen artifact, decisions, ledger, per-check image, offline provider identity.
 # 3: one snapshot, verified frozen identity (reviewed vs live commit), decision inspection outside the artifact,
 #    support draft and checklist, models keyed by provider and endpoint, effective reviews.
-EXPORT_FORMAT = {"name": "system-factory-evidence", "version": 3}
+# 4: check-receipts.json, the input each review was given, the registered project.
+EXPORT_FORMAT = {"name": "system-factory-evidence", "version": 4}
 
 EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
 ALLOWED_EMAILS = {"agent@systemfactory.local"}
@@ -168,7 +170,8 @@ def review_view(wf: dict, evidence: list[dict], data_dir: Path) -> dict | None:
     content, problems = artifact_mod.preserved_content(record, evidence)
     gate, errors = artifact_mod.gate_evidence(wf, record, evidence)
     clean = Sanitizer(data_dir)
-    return {"content": clean.text(content, code=True) if content is not None else None,
+    shown = clean.text(content, code=True) if content is not None else None
+    return {"content": shown, "withheld_lines": (content or "").count("\n") - (shown or "").count("\n"),
             "gate": clean.text(gate["content"]) if gate else None, "problems": problems + errors}
 
 
@@ -254,7 +257,7 @@ def _collect(orch, wf_id: int) -> dict[str, object]:
              "python -m systemfactory run", f"python -m systemfactory show {wf_id}",
              f"python -m systemfactory export {wf_id}"]
     if wf.get("branch"):
-        repro.append(f"git -C <DATA_DIR>/repos/shopcart log --oneline {wf['base_commit'][:10]}..{wf['branch']}")
+        repro.append(f"git -C <DATA_DIR>/repos/{Path(wf['repo']).name} log --oneline {wf['base_commit'][:10]}..{wf['branch']}")
     totals = {"llm_calls": len(calls), "llm_calls_ok": sum(c["status"] == "ok" for c in calls),
               "llm_calls_failed": sum(c["status"] != "ok" for c in calls),
               "input_tokens": sum(c["input_tokens"] or 0 for c in calls),
@@ -274,6 +277,7 @@ def _collect(orch, wf_id: int) -> dict[str, object]:
                        "source_dirty": bool(_git(PROJECT_ROOT, "status", "--porcelain", "--untracked-files=normal"))},
         },
         "target_repository": {
+            "project": data.get("project"),
             "note": "SHAs of the generated demo repository under <DATA_DIR>/repos; run-local identifiers, "
                     "not System Factory commits",
             "base_commit": wf.get("base_commit"), "reviewed_commit": reviewed_commit,
@@ -322,10 +326,11 @@ def _collect(orch, wf_id: int) -> dict[str, object]:
     for r in reviews:
         if r["verdict"] != "error":
             effective[(r["iteration"], r["reviewer"])] = r["id"]
+    inputs = receipts.review_inputs(st, wf_id)
     review_calls = {e["data"]["review_id"]: e["data"].get("call_id") for e in evidence
                     if e["kind"] == "review" and "review_id" in (e["data"] or {})}
     review_docs = [{"iteration": r["iteration"], "reviewer": r["reviewer"], "provider": r["provider"],
-                    "review_id": r["id"], "call_id": review_calls.get(r["id"]), "cost_usd": r["cost_usd"],
+                    "review_id": r["id"], "input": inputs.get(r["id"]), "call_id": review_calls.get(r["id"]), "cost_usd": r["cost_usd"],
                     "effective": effective.get((r["iteration"], r["reviewer"])) == r["id"],
                     "model": r["model"], "model_digest": r.get("model_digest"),
                     "execution": r.get("execution") or ("simulated" if r["simulated"] else "real"),
@@ -357,6 +362,7 @@ def _collect(orch, wf_id: int) -> dict[str, object]:
         "summary.md": summary, "run-manifest.json": manifest, "iterations.json": it_docs,
         "review-findings.json": review_docs, "test-results.json": tests, "quality-gate.json": gate,
         "patch.diff": diff or "", "llm-calls.json": calls, "tool-calls.json": tools, "events.json": events,
+        "check-receipts.json": receipts.stored(st, wf_id),
         "ledger.json": ledger.entries(wf_id), "ledger-resolutions.json": ledger.resolutions(wf_id)}
     if answer is not None:
         docs["answer.md"] = answer

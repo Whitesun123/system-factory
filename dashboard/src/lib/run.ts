@@ -1,7 +1,7 @@
 /** What a run looked like at a moment. Live, replayed and demonstration runs all pass through here, so every view
  *  agrees and nothing later than the moment is shown. */
 import { words } from "./format";
-import type { Agent, Diff, Iteration, Message, Review, Run, RunEvent, Span } from "../types";
+import type { Agent, Diff, Iteration, Message, Receipt, Review, Run, RunEvent, Span } from "../types";
 
 export type Activity = "idle" | "waiting" | "loading" | "inference" | "reviewing" | "testing" | "working" | "person";
 export type Outcome = "none" | "ok" | "failed";
@@ -11,7 +11,7 @@ export interface AgentState {
 }
 export interface RunState {
   at: number; state: string; over: boolean; agents: AgentState[]; byId: Map<string, AgentState>; messages: Message[];
-  spans: Span[]; events: RunEvent[]; iterations: Iteration[]; reviews: Review[]; diffs: Diff[]; activity: Activity;
+  spans: Span[]; events: RunEvent[]; iterations: Iteration[]; reviews: Review[]; diffs: Diff[]; receipts: Receipt[]; activity: Activity;
   tokens: number | null; tests: number;
 }
 export interface Segment { kind: Exclude<Activity, "idle">; start: number; end: number }
@@ -85,7 +85,7 @@ export function stateAt(run: Run, at: number): RunState {
   return {
     at, over, state: waiting ? "awaiting_approval" : over ? run.state : at < (run.started_at ?? Infinity) ? "queued" : pausedAt(spans, at) ? "not_running" : "running",
     agents: list, byId: new Map(list.map((a) => [a.agent.id, a])), messages, spans, iterations, reviews,
-    events: run.events.filter((e) => e.at <= at), diffs: run.diffs.filter((d) => d.at <= at),
+    events: run.events.filter((e) => e.at <= at), diffs: run.diffs.filter((d) => d.at <= at), receipts: (run.receipts ?? []).filter((r) => r.at <= at),
     activity: ORDER.find((x) => list.some((a) => a.activity === x)) ?? "idle",
     // a sum with an unreported part is not a total
     tokens: calls.length === 0 ? 0 : known.every(Boolean) ? calls.reduce((n, s) => n + tokensOf(s), 0) : null,

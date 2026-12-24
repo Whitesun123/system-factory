@@ -65,7 +65,7 @@ function Talk({ id }: { id: string | null }) {
 }
 
 function Start() {
-  const samples = useStore((s) => s.session?.samples) ?? [], [busy, setBusy] = useState(false);
+  const session = useStore((s) => s.session), samples = session?.samples.filter((s) => s.project === session.project) ?? [], [busy, setBusy] = useState(false);
   const run = async (sample: string) => { setBusy(true); await startRun({ mode: "simulated", sample, throttle_ms: 400 }); setBusy(false); };
   return (
     <div className="empty" style={{ marginTop: "8vh" }}><h2>What should we work on?</h2><p>Describe a task below, or run a sample. Samples use simulated models with real tests and real Git commits.</p>
@@ -93,7 +93,8 @@ function LinkedRun({ id }: { id: number }) {
 
 /** Follows new content until the person scrolls up. */
 function Shell({ head, dock, children }: { head: ReactNode; dock?: ReactNode; children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null), follow = useRef(true), [away, setAway] = useState(false);
+  const box = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null), spot = useStore((s) => s.spot), follow = useRef(spot === null), [away, setAway] = useState(false);
+  useLayoutEffect(() => { if (spot) follow.current = false; }, [spot]); // a link points at one place: stay there
   useLayoutEffect(() => {
     const watch = new ResizeObserver(() => { if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight; });
     watch.observe(inner.current!);

@@ -1,4 +1,4 @@
-import type { Action, Attachment, Conversation, ConversationHead, ModelFacts, ProviderState, Reading, Run, RunHead, Session } from "../types";
+import type { Action, Attachment, ConfigEdit, Configuration, Conversation, ConversationHead, EvaluationComparison, EvaluationHead, EvaluationSummary, ModelFacts, ProviderState, Reading, Run, RunHead, Session } from "../types";
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -43,6 +43,12 @@ export const api = {
   providers: (check = false) => (check ? call<ProviderState>("POST", `${V2}/providers/check`) : call<ProviderState>("GET", `${V2}/providers`)),
   facts: () => call<{ models: ModelFacts; refused: string[] }>("GET", `${V2}/models/facts`),
   benchmarks: () => call<{ report: string | null }>("GET", `${V2}/benchmarks`),
+  evaluations: () => call<EvaluationHead[]>("GET", `${V2}/evaluations`),
+  evaluation: (id: string) => call<EvaluationSummary>("GET", `${V2}/evaluations/${encodeURIComponent(id)}`),
+  compareEvaluations: (before: string, after: string) => call<EvaluationComparison>("GET", `${V2}/evaluations/compare?${new URLSearchParams({ before, after })}`),
+  configuration: () => call<Configuration>("GET", `${V2}/configuration`),
+  checkConfiguration: (edit: ConfigEdit) => call<{ changes: { field: string; before: string; after: string }[] }>("POST", `${V2}/configuration/check`, edit),
+  saveConfiguration: (edit: ConfigEdit) => call<Configuration>("PUT", `${V2}/configuration`, edit),
   conversations: () => call<ConversationHead[]>("GET", `${V2}/conversations`),
   conversation: (id: string) => call<Conversation>("GET", `${V2}/conversations/${id}`),
   createConversation: (title: string) => call<Conversation>("POST", `${V2}/conversations`, { title }),
@@ -58,7 +64,7 @@ export const api = {
 };
 
 export interface StartRun {
-  mode: "simulated" | "configured"; sample?: string; title?: string; body?: string; profile?: string | null;
+  mode: "simulated" | "configured"; sample?: string; project?: string; title?: string; body?: string; profile?: string | null;
   conversation?: string | null; throttle_ms?: number;
 }
 export type ChatItem =

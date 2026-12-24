@@ -16,7 +16,8 @@ from .config.schema import WorkflowConfig
 RUNTIME = "v2"
 CODER = "model"
 REVIEWERS: Mapping[str, str] = {"reviewer-a": "reviewer_a", "reviewer-b": "reviewer_b"}
-ACTIVE_ROLES = ("coder", "reviewer_a", "reviewer_b")
+WORK_ROLES = ("coder", "reviewer_a", "reviewer_b")
+ACTIVE_ROLES = (*WORK_ROLES, "planner", "qa")  # without an assignment, planner and tester stay deterministic
 # options a caller may still add to a configured workflow: labelled demos and ablations, never a target or a backend
 CALLER_OPTIONS = frozenset({"coder_feedback", "faults", "throttle_ms"})
 
@@ -27,6 +28,7 @@ class Activation:
     defaults: dict[str, Any]
     budget: dict[str, Any]
     inactive: tuple[str, ...]
+    proposers: tuple[str, ...] = ()  # labels of the planner and tester models in use
 
 
 def activate(config: WorkflowConfig, environ: Mapping[str, str]) -> Activation:
@@ -37,19 +39,22 @@ def activate(config: WorkflowConfig, environ: Mapping[str, str]) -> Activation:
     _refuse_unimplemented(config)
     for provider in config.providers:
         credential(provider, environ)  # a missing secret is found now, not after the first step
-    models = {a.role: a.primary.model_id for a in config.assignments if a.role in ACTIVE_ROLES}
+    models = {a.role: a.primary.model_id for a in config.assignments if a.role in WORK_ROLES}
     return Activation(RUNTIME, {
         "runtime": RUNTIME, "coder": CODER, "reviewers": list(REVIEWERS), "allow_simulated_reviewers": False,
         "execution": "docker", "require_isolation": True, "models": models,
-        "coder_max_turns": config.limits.max_coder_turns, "v2": record}, budget, _inactive(config))
+        "coder_max_turns": config.limits.max_coder_turns, "v2": record}, budget, _inactive(config),
+        tuple(f"{a.role}:{a.primary.model_id}" for a in config.assignments if a.role in ("planner", "qa")))
 
 
-STEP_ROLES: Mapping[str, tuple[str, ...]] = {"coding": ("coder",), "review": ("reviewer_a", "reviewer_b")}
+STEP_ROLES: Mapping[str, tuple[str, ...]] = {"coding": ("coder",), "review": ("reviewer_a", "reviewer_b"),
+                                             "plan": ("planner",), "reproduce": ("qa",)}
+PROPOSAL_SECONDS = 240  # these steps have short limits of their own; with a model they also wait for its replies
 
 
 def load_allowance(options: Mapping[str, Any], step: str) -> int:
-    """Seconds a step gets beside its own limit because System Factory may have to load the model of each of its roles.
-    The workflow's own time limits are not extended."""
+    """Seconds a step gets beside its own limit because System Factory may have to load the model of each of its roles,
+    and because planning and testing ask a model at all. The workflow's own time limits are not extended."""
     if step not in STEP_ROLES or options.get("v2") is None:
         return 0
     try:
@@ -57,8 +62,10 @@ def load_allowance(options: Mapping[str, Any], step: str) -> int:
     except ConfigError:
         return 0  # the step itself reports a damaged record
     managed = {p.id: p.load_timeout_seconds for p in config.providers if p.manage_models}
-    return sum(max(managed.get(t.provider_id, 0) for t in (a.primary, *a.shortlist, *(x.target for x in a.alternatives)))
-               for a in config.assignments if a.role in STEP_ROLES[step])
+    asks = step in ("plan", "reproduce") and any(a.role in STEP_ROLES[step] for a in config.assignments)
+    return (PROPOSAL_SECONDS if asks else 0) + sum(
+        max(managed.get(t.provider_id, 0) for t in (a.primary, *a.shortlist, *(x.target for x in a.alternatives)))
+        for a in config.assignments if a.role in STEP_ROLES[step])
 
 
 def _refuse_unimplemented(config: WorkflowConfig) -> None:

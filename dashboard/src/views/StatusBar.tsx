@@ -13,7 +13,7 @@ export function StatusBar() {
   return (
     <footer className="statusbar num" aria-label="Status">
       <span className="row"><i className={`dot ${s.connection === "live" ? "ok" : "failed"}`} />{link}{stale && s.lastSeen !== null && <span className="warn">data from {duration(now() - s.lastSeen)} ago</span>}</span>
-      {demo && <strong style={{ color: "#ffd479" }}>Synthetic readings</strong>}
+      {demo && <strong style={{ color: "var(--demo)" }}>Synthetic readings</strong>}
       {replay && <strong style={{ color: "var(--violet-text)" }}>This computer now, not the replay:</strong>}
       <span className={`row ${stale ? "stale" : ""}`} style={{ gap: 16 }}>
         <span>GPU <b>{value(gpu?.utilization_percent, "%")}</b></span><span>VRAM <b>{gpu?.vram_used_mib == null ? NONE : `${gib(gpu.vram_used_mib)}/${gib(gpu.vram_total_mib)} GiB`}</b></span>

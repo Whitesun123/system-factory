@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from systemfactory.api import create_app
 from systemfactory.v2.api.demo import CALLS, demo_run
 from systemfactory.v2.api.stream import Feed
+from systemfactory.v2.config.edit import ConfigStore
 from systemfactory.v2.providers.basalt_telemetry import expert_cells, load_percent, slot_progress
 from systemfactory.v2.resources import model_facts
 from systemfactory.v2.resources.model_activity import MAX_CELLS, Cells, ModelActivity, Progress
@@ -190,7 +191,7 @@ def test_a_name_served_twice_takes_no_facts_that_name_no_provider(settings, tmp_
     from systemfactory.v2.api.routes import _Providers
     target = lambda p: SimpleNamespace(provider_id=p, model_id="m", digest=None, quantization=None)  # noqa: E731
     role = SimpleNamespace(primary=target("one"), shortlist=(target("two"),), alternatives=(), escalation=None)
-    view = _Providers(SimpleNamespace(assignments=(role,)), ModelActivity(), tmp_path)  # type: ignore[arg-type]
+    view = _Providers(ConfigStore(SimpleNamespace(assignments=(role,))), ModelActivity(), tmp_path)  # type: ignore[arg-type]
     model_facts.save(read_basalt(pack(tmp_path / "x.basalt"), "m"), tmp_path)
     assert [(e["provider"], e["facts"]) for e in view.facts()["models"]] == [("one", {}), ("two", {})]
     model_facts.save(read_basalt(tmp_path / "x.basalt", "m", "two"), tmp_path)

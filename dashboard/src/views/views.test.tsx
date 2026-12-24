@@ -13,7 +13,7 @@ import { RunThread } from "./RunThread";
 
 vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
 const initial = useStore.getState();
-beforeEach(() => useStore.setState({ ...initial, mode: "live", connection: "live", playback: null }));
+beforeEach(() => useStore.setState({ ...initial, mode: "live", connection: "live", synced: true, playback: null }));
 
 describe("origin", () => {
   it("always says where data comes from", () => {
@@ -68,6 +68,22 @@ describe("approval", () => {
     named.unmount();
     render(<RunThread run={waiting(["the preserved content does not match"])} />);
     expect([button("Approve").disabled, button("Reject").disabled]).toEqual([true, false]);
+  });
+  it("waits until everything was read again after a lost connection", () => {
+    useStore.setState({ settings: { ...initial.settings, actor: "someone" }, synced: false });
+    render(<RunThread run={waiting([])} />);
+    expect([button("Approve").disabled, button("Reject").disabled]).toEqual([true, true]);
+    screen.getByText("Reading the current state.");
+  });
+  it("says when a comment was written for another result, and when lines are withheld", () => {
+    useStore.setState({ comments: { 1: { text: "looks right", sha: "b".repeat(64) } } });
+    const run = waiting([]), view = render(<RunThread run={{ ...run, decision: { ...run.decision!, withheld_lines: 3 } }} />);
+    screen.getByText(/written for an earlier result/);
+    screen.getByText(/3 lines are missing from the change above/);
+    view.unmount();
+    useStore.setState({ comments: { 1: { text: "looks right", sha: "a".repeat(64) } } });
+    render(<RunThread run={run} />);
+    expect(screen.queryByText(/written for an earlier result|missing from the change/)).toBeNull();
   });
   it("never decides on a double click, for either decision", () => {
     const fetched = vi.fn(() => Promise.reject(new Error("no server")));

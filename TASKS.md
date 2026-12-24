@@ -86,25 +86,27 @@ This label refers to the final pass after M2.1 remediation. The original milesto
 
 ## M5 · Roles after M4
 
-- [ ] M5.1 Register a second controlled Python project with pinned base and reviewed test image. Preserve the original demo.
-- [ ] M5.2 Validate planner and QA proposals. Restrict edits, tests and tool budgets. Detect repeated invalid actions.
-- [ ] M5.3 Verify blind reviewer sessions, one effective result per role and candidate, per-check receipts, escalation and replay of confirmed probes. Demonstrate revision, stall and unresolved evidence.
+- [x] M5.1 Register a second controlled Python project with pinned base and reviewed test image. Preserve the original demo.
+- [x] M5.2 Validate planner and QA proposals. Restrict edits, tests and tool budgets. Detect repeated invalid actions.
+- [x] M5.3 Verify blind reviewer sessions, one effective result per role and candidate, per-check receipts, escalation and replay of confirmed probes. Demonstrate revision, stall and unresolved evidence.
 
 ## M6 · Dashboard, brought forward before M4.3 (D59), complete after M5
 
 - [x] M6.1 Serve sanitized snapshot, cursor feed and bounded artifacts. Recover after gaps without duplicate actions.
-- [ ] M6.2 Build queue, timeline, diff, findings, gate and human actions. Exercise keyboard navigation, stale decisions, narrow layouts and theme switching.
-  - Done: everything the owner asked for in the dashboard brief, for desktop and ultrawide screens. Open: narrow layouts, a light theme, side-by-side diffs, filters in the workflow list, links to one finding.
+- [x] M6.2 Build queue, timeline, diff, findings, gate and human actions. Exercise keyboard navigation, stale decisions, narrow layouts and theme switching.
+  - Completed 2026-12-24: narrow layouts, light and system themes, side-by-side changes, workflow filters, addresses for findings (D84–D86). Not built: comparing two iterations with each other.
 - [ ] M6.3 Add provider configuration, resource status, rates, cost and evaluation comparisons. Distinguish stale, unavailable, simulated and measured values.
-  - Done: provider and model state (read only), hardware, rates, honest labels, the recorded v1 report. Open: editing the configuration, comparisons of new evaluations (M7), cost once a paid provider exists (M8).
+  - Done: provider and model state, configuration editing (D83), hardware, rates, honest labels, the recorded v1 report. Comparisons of evaluations (M7). Open: cost once a paid provider exists (M8).
 - [x] M6.5 Activity view as one connected network with a form per model, confirmed model changes and event-only light (D67–D70). Live figures from a real provider: [checked](docs/v2/MODEL_TELEMETRY.md#checked-with-a-live-server).
-- [ ] M6.4 Owner's visual and functional review. Then decide when the classic page can be retired.
+- [x] M6.4 Owner's visual and functional review: approved on 2026-12-24. The classic page stays until the owner asks for its removal.
 
 ## M7 · Evaluation after M3, cutover after M6
 
-- [ ] M7.1 Freeze held-out cases and version fresh results independently. Verify offline rescoring and original package integrity.
-- [ ] M7.2 Report matched task outcomes, error and skip denominators, false approvals, latency, throughput, memory and costs. Preserve raw receipts.
-- [ ] M7.3 Rehearse old and new readers, opt-in migration and rollback. Present a local readiness report with gaps to the owner.
+- [x] M7.1 Freeze held-out cases and version fresh results independently. Verify offline rescoring and original package integrity.
+- [x] M7.2 Report matched task outcomes, error and skip denominators, false approvals, latency, throughput, memory and costs. Preserve raw receipts.
+- [x] M7.3 Rehearse old and new readers, opt-in migration and rollback. Present a local readiness report with gaps to the owner.
+  - [Readiness report](docs/v2/M7_READINESS.md), D88 to D92.
+- [ ] M7.4 Measure the current models on the held-out cases. Needs the owner's permission to load them.
 
 ## M8 · Optional after M7
 
