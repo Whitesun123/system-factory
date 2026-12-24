@@ -44,3 +44,6 @@ dashboard/node_modules/
 dashboard/dist/
 dashboard/test-results/
 dashboard/playwright-report/
+
+# Desktop build (python desktop/build.py)
+build/

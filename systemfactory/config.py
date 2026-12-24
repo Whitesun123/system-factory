@@ -1,13 +1,37 @@
 """Paths and runtime settings. Everything lives under a single local data directory."""
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEMO_TEMPLATE = PROJECT_ROOT / "demo" / "shopcart_template"
+
+
+def source_state() -> dict:
+    """The revision of this copy of System Factory: from its own Git repository, or from the record of a packaged copy."""
+    if (PROJECT_ROOT / ".git").exists():
+        status = _git("status", "--porcelain", "--untracked-files=normal")
+        return {"revision": _git("rev-parse", "HEAD"), "dirty": bool(status) if status is not None else None,
+                "modified": status.splitlines()[:50] if status else []}
+    try:
+        built = json.loads((PROJECT_ROOT / "BUILD.json").read_text(encoding="utf-8"))
+        return {"revision": built["revision"], "dirty": built["dirty"], "modified": []}
+    except (OSError, ValueError, KeyError):
+        return {"revision": None, "dirty": None, "modified": []}
+
+
+def _git(*args: str) -> str | None:
+    try:
+        r = subprocess.run(["git", *args], cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=20,
+                           stdin=subprocess.DEVNULL)
+        return r.stdout.strip() if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
 
 
 @dataclass

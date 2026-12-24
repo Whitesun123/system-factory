@@ -227,6 +227,8 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("--out", help="output directory (default: <data>/evidence/wf-<id>)")
     from .v2.evaluation.command import add_parser as add_evaluate
     add_evaluate(sub)
+    from .desktop import add_parser as add_desktop
+    add_desktop(sub)
     args = p.parse_args(argv)
     reconfigure = getattr(sys.stdout, "reconfigure", None)  # absent when stdout is redirected to a non-TTY wrapper
     if reconfigure is not None:
@@ -236,6 +238,9 @@ def main(argv: list[str] | None = None) -> None:
             pass
 
     settings = Settings.from_env()
+    if args.cmd == "desktop":
+        from .desktop import run as run_desktop
+        sys.exit(run_desktop(settings, args))
     if args.cmd == "serve":
         import uvicorn
         from .api import create_app

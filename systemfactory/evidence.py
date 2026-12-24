@@ -42,7 +42,7 @@ from pathlib import Path
 from . import __version__
 from . import artifact as artifact_mod
 from . import receipts
-from .config import PROJECT_ROOT
+from .config import PROJECT_ROOT, source_state
 from .ledger import Ledger
 from .llm import redact
 from .redaction import CODE_FIELDS, secret_field
@@ -99,15 +99,6 @@ def _worktree_git(orch, cwd, *args) -> str | None:
     except OSError:
         return None
     return res.output.strip() if res.ok else None
-
-
-def _git(cwd, *args) -> str | None:
-    """Git in System Factory's own checkout (trusted)."""
-    try:
-        r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=30)
-        return r.stdout.strip() if r.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired):
-        return None
 
 
 def _gpu() -> str | None:
@@ -268,13 +259,13 @@ def _collect(orch, wf_id: int) -> dict[str, object]:
               "inference_seconds": round(sum((c["finished_at"] or c["started_at"]) - c["started_at"] for c in calls), 2),
               "tool_calls": len(tools), "test_runs": len(tests),
               "automation_seconds": round((wf["finished_at"] or time.time()) - wf["started_at"], 2) if wf["started_at"] else None}
+    source = source_state()
     manifest = {
         # Which System Factory code RAN the workflow (recorded at submission) vs. the checkout that EXPORTED it.
         "system_factory": {
             "version": __version__,
             "run": data.get("provenance") or {"source_revision": None, "note": "workflow predates provenance recording"},
-            "export": {"source_revision": _git(PROJECT_ROOT, "rev-parse", "HEAD"),
-                       "source_dirty": bool(_git(PROJECT_ROOT, "status", "--porcelain", "--untracked-files=normal"))},
+            "export": {"source_revision": source["revision"], "source_dirty": source["dirty"]},
         },
         "target_repository": {
             "project": data.get("project"),

@@ -247,6 +247,16 @@ Scope: M8.1 and M8.2, decisions D93 to D102 in [DECISIONS](docs/v2/DECISIONS.md)
 
 **Remaining risks.** Each provider still needs one small real request, with the owner's key and permission: formats, prices and model names come from their documentation of 2026-12-24. Amounts are list prices and can differ from an invoice. Chat and evaluations do not use cloud models. No real model has built a feature. A feature cannot create a new source file, and held-back checks handle plain values only.
 
+## M9 · Desktop program for Windows · 2026-12-24 (built and rehearsed)
+
+Scope: M9.1 to M9.3 and the strategy part of M9.4, decisions D103 to D108 in [DECISIONS](docs/v2/DECISIONS.md), [guide](docs/v2/DESKTOP.md). New: a native window around the dashboard, a per-user installer, a portable zip, a first-start check of Git, Docker and the sandbox image, and removal of containers whose process is gone. The version is now 2.0.0b1. No model was loaded and no provider was contacted.
+
+**Verification.** `desktop/rehearse.py` drives the built program: start, a simulated workflow, orderly closing, a crashed backend, a killed window with a container left behind, a missing data folder, a portable copy that moves, and install, update and uninstall. All 24 checks hold. 1,314 Python tests passed, 2 were skipped (POSIX only), 98 page tests and 34 browser tests passed.
+
+**Independent review.** Two reviewers reported 6 high, 10 medium and 4 low findings, some of them twice. All were fixed, except that Windows still gives the program only four seconds at logoff. The most important: the installer could have emptied folders of the same name in a folder that belongs to something else, containers of a copy inside WSL could have been removed, and closing during a restart skipped the orderly stop. The rehearsal itself found a crash of the window when the backend ended while it was being closed.
+
+**Remaining risks.** The files are unsigned, so SmartScreen warns. The program was tried on one computer with Windows 11 at 100% scaling; other scalings, Windows 10 and a computer without WebView2 were not tried. Building the sandbox image from the setup window was not rehearsed. There are no automatic updates.
+
 ## Next action
 
-2026-12-24: M8 is published on `v2-development` with the owner's approval. The owner still decides on a first small paid request for each provider and on the first measurement with the local models (M7.4). Work continues with M9, the desktop application.
+2026-12-24: M9 is published on `v2-development` with the owner's approval, without a release of the installer. The owner still decides on a certificate, on a first small paid request for each provider and on the first measurement with the local models (M7.4).

@@ -117,7 +117,8 @@ This label refers to the final pass after M2.1 remediation. The original milesto
 
 ## M9 · Desktop release after M6 and M7
 
-- [ ] M9.1 Choose the window host and define how it starts, watches and stops the Python backend. No orphaned worker, container or model request after closing.
-- [ ] M9.2 Windows installer and portable distribution with the built dashboard inside. No administrator rights for the portable form; uninstalling keeps data.
-- [ ] M9.3 First-run setup: check Git and Docker, choose the data folder, configure providers, keep credentials out of files.
+- [x] M9.1 Choose the window host and define how it starts, watches and stops the Python backend. No orphaned worker, container or model request after closing.
+- [x] M9.2 Windows installer and portable distribution with the built dashboard inside. No administrator rights for the portable form; uninstalling keeps data.
+- [x] M9.3 First-run setup: check Git and Docker, choose the data folder, configure providers, keep credentials out of files.
 - [ ] M9.4 Updates and code signing: strategy, key custody, rollback to the previous version, database backup before a migration.
+  - Done: strategy, rollback, the copy before a migration, and a build that can sign (D107, D108, [guide](docs/v2/DESKTOP.md)). Open: the owner chooses a certificate; until then the files are unsigned.

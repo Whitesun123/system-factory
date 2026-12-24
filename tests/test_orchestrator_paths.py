@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from systemfactory import cli, orchestrator, roles, statemachine
+from systemfactory import cli, config, orchestrator, roles, statemachine
 from systemfactory.context import TransientError
 from systemfactory.orchestrator import Orchestrator, Worker
 from systemfactory.statemachine import IT, STEP, WF
@@ -133,7 +133,7 @@ def test_background_worker_recovers_a_crashed_run_and_processes_the_queue(settin
 def test_provenance_tolerates_missing_git(monkeypatch):
     def no_git(*a, **k):
         raise OSError("git not installed")
-    monkeypatch.setattr(orchestrator.subprocess, "run", no_git)
+    monkeypatch.setattr(config.subprocess, "run", no_git)
     prov = orchestrator.source_provenance()
     assert prov["source_revision"] is None and prov["source_dirty"] is None
 

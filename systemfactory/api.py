@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 import time
 
+from . import __version__
 from . import evidence as evidence_mod
 from . import projects
 from . import reviewers as reviewers_mod
@@ -84,7 +85,7 @@ def create_app(settings: Settings | None = None, *, start_worker: bool = True,
         if start_worker:
             worker.stop()
 
-    app = FastAPI(title="System Factory", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="System Factory", version=__version__, lifespan=lifespan)
     app.state.orch, app.state.worker = orch, worker
     app.state.models = orch.models  # workflow calls, chat and the idle unloader report into it
     idle = IdleUnloader(config, orch.models)

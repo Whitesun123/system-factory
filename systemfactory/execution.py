@@ -25,6 +25,7 @@ import uuid
 from pathlib import Path
 from typing import Callable, Protocol
 
+from . import leftovers
 from .sandbox import CommandResult, run_command, scrubbed_env
 
 SANDBOX_IMAGE = os.environ.get("SF_SANDBOX_IMAGE", "systemfactory-sandbox:1")
@@ -138,7 +139,7 @@ class DockerExecutionBackend:
                         return inner + rest.replace("\\", "/")
             return a
 
-        cmd = [self.docker, "run", "--rm", "--name", name,
+        cmd = [self.docker, "run", "--rm", "--name", name, "--label", f"{leftovers.LABEL}={leftovers.owner()}",
                "--network", "none",                       # no network at all during untrusted execution
                "--read-only",                             # immutable root filesystem
                "--tmpfs", f"/tmp:rw,nosuid,nodev,size={self.tmpfs_size}",

@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 import math
 import os
-import subprocess
 import threading
 import time
 import traceback
@@ -25,7 +24,7 @@ from . import artifact as artifact_mod
 from . import feature, gitops, projects
 from . import reviewers as reviewers_mod
 from . import worktrees
-from .config import Settings
+from .config import Settings, source_state
 from .context import BlockedError, PermanentError, StepContext, TransientError
 from .role_support import extract_example
 from .roles import ROLES
@@ -46,18 +45,9 @@ WORKTREE_STEPS = frozenset({"workspace", "reproduce", "coding", "testing", "revi
 def source_provenance() -> dict:
     """Which System Factory code ran this workflow, recorded at submission time (not at export time)."""
     from . import __version__
-    from .config import PROJECT_ROOT
-
-    def git(*args: str) -> str | None:
-        try:
-            r = subprocess.run(["git", *args], cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=20)
-            return r.stdout.strip() if r.returncode == 0 else None
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-    status = git("status", "--porcelain", "--untracked-files=normal")
-    return {"system_factory_version": __version__, "source_revision": git("rev-parse", "HEAD"),
-            "source_dirty": bool(status) if status is not None else None,
-            "source_modified_files": status.splitlines()[:50] if status else [],
+    state = source_state()
+    return {"system_factory_version": __version__, "source_revision": state["revision"],
+            "source_dirty": state["dirty"], "source_modified_files": state["modified"],
             "recorded_at": time.time()}
 
 
