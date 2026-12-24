@@ -134,7 +134,7 @@ Read with the [original decision history](../../DECISIONS.md). These decisions a
 | D105 | **The backend belongs to a Windows job object and starts only after it is in it.** The end of its input tells it to stop. | Windows itself ends everything if the window dies. Stopping in order gives a running step the usual 30 seconds. |
 | D106 | **Every sandbox container names its owner**: machine, process and start time ([leftovers.py](../../systemfactory/leftovers.py)). Containers of ended processes are removed at the next start of the desktop program. | Ending a process does not end its container. What cannot be judged counts as alive. |
 | D107 | **Program and data are separate.** Updates replace the program folder. No update or uninstallation touches the data folder. The portable form keeps both in one folder and stores no absolute path. | An older version refuses a newer database, and the copy made before the change can be restored. |
-| D108 | **No automatic updates and no signature yet.** Hashes are published with each release. | The choice of a certificate, its cost and its key belong to the owner. The options are in the [desktop guide](DESKTOP.md). |
+| D108 | **No automatic updates and no signature.** Hashes are published with each release. | The owner decided against signing on 2026-12-24: people can allow the program or build it from the public source. The options stay in the [desktop guide](DESKTOP.md). |
 
 ### Deviations from the v2 ports, to converge in the M3 call service
 

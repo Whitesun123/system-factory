@@ -13,7 +13,7 @@ You need 64-bit Windows 10 (1809) or later and Git. Docker is needed as soon as 
 
 The first start asks for the data folder and shows what the computer still lacks. "Build sandbox image" is the only button there that uses the network: it runs `docker build`. Models and cloud providers are chosen on the Configuration page. API keys go into Windows Credential Manager, never into a file.
 
-**The files are not signed yet.** Windows SmartScreen will warn. Compare the file with `SHA256SUMS.txt` before you continue.
+**The files are not signed.** Windows SmartScreen will warn: choose More info, Run anyway. You can compare the file with `SHA256SUMS.txt`, or [build](#build) the same program from the source.
 
 ## What happens when it closes
 
@@ -24,13 +24,13 @@ A model server that you started yourself keeps running, and may keep a model loa
 ## Update, go back, uninstall
 
 - **Update.** Close the window and run the new installer. It replaces the program folder and leaves the data alone. The program never looks for updates by itself; Help, New versions opens the release page. For the portable form, unpack the new zip and move `data` and `desktop.json` into it.
-- **Before a change of the database** the new version writes a checked copy next to it, `systemfactory.db.<time>-….bak`.
+- **Before a change of the database** the new version writes a checked copy into `backups` in the data folder: `systemfactory.v<number>.pre-migration.<time>-….db`.
 - **Go back.** Install the older version over the newer one. If the database had been changed, the older version refuses to open it and leaves it as it is. Close the window and restore the copy, in PowerShell:
 
   ```powershell
   cd "$env:LOCALAPPDATA\Programs\System Factory\app"
   $env:SF_DATA_DIR = "$env:LOCALAPPDATA\SystemFactory\data"
-  ..\runtime\python.exe -B -m systemfactory db restore --from "<copy>.bak" --yes
+  ..\runtime\python.exe -B -m systemfactory db restore --from "$env:SF_DATA_DIR\backups\<copy>.db" --yes
   ```
 
   Work done after the update is not in the copy. The database being replaced is kept beside it.
@@ -53,7 +53,7 @@ A release is built from a clean, pushed commit; `app/BUILD.json` names it, and s
 
 ## Signing
 
-Nothing is signed until the owner chooses a certificate. The build is ready for it: `SF_SIGN` holds a command with `{file}`, which is used for the program, the installer and the uninstaller.
+The owner decided on 2026-12-24 not to sign: the source is public and anyone can build the program. The options below are kept in case that changes. The build is ready for it: `SF_SIGN` holds a command with `{file}`, which is used for the program, the installer and the uninstaller.
 
 | Option | Key custody | Remarks |
 |---|---|---|
@@ -61,4 +61,4 @@ Nothing is signed until the owner chooses a certificate. The build is ready for 
 | Azure Artifact Signing | With Microsoft, access by account | Listed at $9.99 a month ([product page](https://azure.microsoft.com/en-us/products/artifact-signing)). Individuals are accepted from a few countries only, if at all: ask before relying on it |
 | Certificate on a hardware token | With the owner | Yearly fee; signing needs the token |
 
-Recommended: apply to SignPath Foundation first. The key never lies on a developer's computer and never in this repository. A lost or misused key is revoked by its issuer; files with a timestamp from before stay valid.
+If signing is wanted later, SignPath Foundation is the first choice. The key never lies on a developer's computer and never in this repository. A lost or misused key is revoked by its issuer; files with a timestamp from before stay valid.

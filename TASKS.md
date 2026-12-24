@@ -106,7 +106,7 @@ This label refers to the final pass after M2.1 remediation. The original milesto
 - [x] M7.2 Report matched task outcomes, error and skip denominators, false approvals, latency, throughput, memory and costs. Preserve raw receipts.
 - [x] M7.3 Rehearse old and new readers, opt-in migration and rollback. Present a local readiness report with gaps to the owner.
   - [Readiness report](docs/v2/M7_READINESS.md), D88 to D92.
-- [ ] M7.4 Measure the current models on the held-out cases. Needs the owner's permission to load them.
+- [x] M7.4 Measure the current models on the held-out cases ([results](docs/v2/M7_RESULTS.md)).
 
 ## M8 · Optional after M7
 
@@ -120,5 +120,5 @@ This label refers to the final pass after M2.1 remediation. The original milesto
 - [x] M9.1 Choose the window host and define how it starts, watches and stops the Python backend. No orphaned worker, container or model request after closing.
 - [x] M9.2 Windows installer and portable distribution with the built dashboard inside. No administrator rights for the portable form; uninstalling keeps data.
 - [x] M9.3 First-run setup: check Git and Docker, choose the data folder, configure providers, keep credentials out of files.
-- [ ] M9.4 Updates and code signing: strategy, key custody, rollback to the previous version, database backup before a migration.
-  - Done: strategy, rollback, the copy before a migration, and a build that can sign (D107, D108, [guide](docs/v2/DESKTOP.md)). Open: the owner chooses a certificate; until then the files are unsigned.
+- [x] M9.4 Updates and code signing: strategy, key custody, rollback to the previous version, database backup before a migration.
+  - Done: strategy, rollback, the copy before a migration, and a build that can sign (D107, D108, [guide](docs/v2/DESKTOP.md)). The owner decided not to sign.

@@ -23,7 +23,7 @@
       "model": "Gemma-4-12B-it-F8.basalt",
       "kv": "fp8",
       "reasoning-effort": "none",
-      "max-context": 32768,
+      "max-context": 20480,
       "vram-reserve-mib": 512
     }
   ],

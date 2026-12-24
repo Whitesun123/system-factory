@@ -257,6 +257,14 @@ Scope: M9.1 to M9.3 and the strategy part of M9.4, decisions D103 to D108 in [DE
 
 **Remaining risks.** The files are unsigned, so SmartScreen warns. The program was tried on one computer with Windows 11 at 100% scaling; other scalings, Windows 10 and a computer without WebView2 were not tried. Building the sandbox image from the setup window was not rehearsed. There are no automatic updates.
 
+## M7.4 · First measurement of the local models · 2026-12-24 (permitted by the owner)
+
+Two reviewers together caught 15 to 16 of 20 wrong patches and approved 4. Whole workflows solved 6 of 9 tasks and offered nothing wrong. Details and limits: [results](docs/v2/M7_RESULTS.md). One change came from it: Reviewer B now has a context of 20,480 tokens, because the larger one did not always fit beside other programs. A bug in a project added by the steps of the new [user guide](docs/v2/USER_GUIDE.md) was also fixed with the real models.
+
+The desktop guide named the wrong place for the copy made before a database change; corrected. The owner decided not to sign the desktop program.
+
+**Remaining risks.** The cases are few and small. A made-up rule with a real quotation can still block a correct patch. Reviewer B can run into its output limit and end a workflow.
+
 ## Next action
 
-2026-12-24: M9 is published on `v2-development` with the owner's approval, without a release of the installer. The owner still decides on a certificate, on a first small paid request for each provider and on the first measurement with the local models (M7.4).
+2026-12-24: the desktop program is released as a pre-release for Windows once the automatic tests of its commit have passed. After that, one small paid request for each cloud provider is open; each needs the owner's key and permission.

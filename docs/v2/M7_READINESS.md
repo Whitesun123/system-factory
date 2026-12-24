@@ -2,6 +2,8 @@
 
 2026-12-24. The means to judge a model configuration exist and were tried without a model. **There is no fresh result for the current models, so nothing here supports promoting them.** Measuring them needs the owner's permission to load models ([next step](#what-the-owner-decides)).
 
+**Update, the same day:** the measurement was permitted and made. See the [results](M7_RESULTS.md).
+
 ## What was built
 
 - **Frozen cases** ([heldout](../../evaluation/heldout/cases.py)): ten small modules, each with a correct and a wrong patch. Both repair the reported example and pass the visible tests. Only the wrong one breaks another part of the stated rule. Two further held-out tasks go through whole workflows. A [manifest](../../evaluation/heldout/manifest.json) holds a hash of every case, label and hidden check, and a changed one is refused.
