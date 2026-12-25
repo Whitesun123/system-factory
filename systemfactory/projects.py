@@ -1,8 +1,9 @@
-"""Registered projects: the only repositories System Factory creates itself and offers for work.
+"""Registered projects: the only repositories System Factory creates itself and offers for work. The included ones are
+registered here; those a person added are in `own_projects`.
 
 A registration fixes what a workflow may rely on: the template, the exact base commit it produces, the test command and
-the sandbox image. Work always starts from that commit, wherever the repository's own branches have moved since. The
-registry is code, reviewed like any other change; nothing a client sends can add to it or alter it. A Python caller may
+the sandbox image. Work always starts from that commit, wherever the repository's own branches have moved since. Nothing
+a client of the API sends can add a project or alter one. A Python caller may
 still pass another repository. It is untrusted, has no pinned base and starts from its current HEAD."""
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import demo
+from . import demo, own_projects
 from .config import PROJECT_ROOT, Settings
 from .context import PYTEST
 from .execution import SANDBOX_IMAGE
@@ -29,7 +30,7 @@ IMAGE_RECIPE: Mapping[str, str] = {
 class Project:
     id: str  # also the name of its folder in the data directory
     summary: str
-    template: Path
+    template: Path | None  # None: added by a person, who may update the copy from their folder
     base_commit: str  # what the template produces, on any machine
     commit_message: str = field(repr=False)
     samples: Mapping[str, Mapping[str, str]] = field(repr=False)
@@ -93,10 +94,18 @@ PROJECTS: Mapping[str, Project] = {p.id: p for p in (SHOPCART, TIMESHEET)}
 DEFAULT = SHOPCART.id
 
 
-def get(ident: str) -> Project:
-    if ident not in PROJECTS:
-        raise ValueError(f"unknown project {ident!r} (registered: {', '.join(PROJECTS)})")
-    return PROJECTS[ident]
+def known(settings: Settings) -> Mapping[str, Project]:
+    """The included projects and those the person added."""
+    own = {e.id: Project(e.id, e.summary, None, e.base_commit, "", {}) for e in own_projects.entries(settings).values()
+           if not e.removed}
+    return {**own, **PROJECTS}  # an included one cannot be replaced
+
+
+def get(ident: str, settings: Settings) -> Project:
+    offered = known(settings)
+    if ident not in offered:
+        raise ValueError(f"unknown project {ident!r} (registered: {', '.join(offered)})")
+    return offered[ident]
 
 
 def sample(key: str) -> tuple[Project, Mapping[str, str]]:
@@ -115,13 +124,15 @@ def at(settings: Settings, repo: Path) -> Project | None:
     """The registered project whose managed repository this path is."""
     try:
         resolved = repo.resolve()
-        return next((p for p in PROJECTS.values() if p.repo(settings).resolve() == resolved), None)
+        return next((p for p in known(settings).values() if p.repo(settings).resolve() == resolved), None)
     except OSError:
         return None
 
 
 def create(settings: Settings, project: Project, *, force: bool = False) -> str:
     """Create the project's repository if it is missing. An existing one is only replaced with `force`."""
+    if project.template is None:
+        raise ValueError(f"{project.id} was added from a folder; it is updated from there, not from a template")
     return demo.create_repo(settings, project.repo(settings), project.template, project.commit_message, force=force)
 
 
@@ -134,6 +145,8 @@ def problem(git: Git, repo: Path, project: Project) -> str | None:
     try:
         git.out(repo, "cat-file", "-e", f"{project.base_commit}^{{commit}}")
     except GitError:
+        if project.template is None:
+            return f"the copy of project {project.id} is damaged or missing; if it is missing, add its folder again"
         return (f"the repository of project {project.id} does not contain its reviewed base commit "
                 f"{project.base_commit[:10]}; recreate it with `python -m systemfactory init-demo --project "
                 f"{project.id} --force`")

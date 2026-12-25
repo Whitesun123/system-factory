@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -27,7 +28,7 @@ namespace SystemFactory.Desktop
         private Backend backend;
         private Uri home;
         private Task stopped = Task.FromResult(0); // the last backend, until it has ended
-        private bool restarting, closing, closed, protectionChanged;
+        private bool restarting, closing, closed, protectionChanged, choosing;
 
         public MainWindow(Places places, EventWaitHandle raise)
         {
@@ -74,6 +75,7 @@ namespace SystemFactory.Desktop
         private MenuStrip Menu_()
         {
             var file = new ToolStripMenuItem("&File");
+            file.DropDownItems.Add("&Add project…", null, delegate { Project(null); });
             file.DropDownItems.Add("&Setup…", null, delegate { Setup(); });
             file.DropDownItems.Add("Open &data folder", null, delegate { if (places.DataFolder != null) Open(places.DataFolder); });
             file.DropDownItems.Add("Open &log", null, delegate { if (File.Exists(places.LogFile)) Open(places.LogFile); });
@@ -218,6 +220,43 @@ namespace SystemFactory.Desktop
             if (AskSetup() && (protectionChanged || !string.Equals(before, Choices(), StringComparison.OrdinalIgnoreCase))) Restart();
         }
 
+        /// <summary>Adds a project, or updates the named one, and tells the page.</summary>
+        private void Project(string known)
+        {
+            if (closing || choosing || view == null || !view.Visible) return; // the backend prepares the data folder first
+            choosing = true;
+            try
+            {
+                using (var window = new ProjectWindow(places, known))
+                {
+                    window.ShowDialog(this);
+                    if (window.Interrupted) CleanUp();
+                    if (window.Result != null && view != null) view.CoreWebView2.PostWebMessageAsString("project:" + window.Result);
+                }
+            }
+            finally { choosing = false; }
+        }
+
+        private async void CleanUp()
+        {
+            using (var commands = new Commands(places, this))
+            {
+                try { await commands.Run("clean", null); }
+                catch (Exception) { } // the next start does it too
+            }
+        }
+
+        /// <summary>The page may ask for two dialogs, and can name neither a folder nor a program.</summary>
+        private void Heard(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            string text;
+            if (!IsOurs(e.Source)) return;
+            try { text = e.TryGetWebMessageAsString(); }
+            catch (ArgumentException) { return; } // not a text
+            if (text == "add-project") OnWindow(delegate { Project(null); });
+            else if (Regex.IsMatch(text, @"\Aupdate-project:[a-z0-9][a-z0-9_-]{0,39}\z")) OnWindow(delegate { Project(text.Substring(15)); });
+        }
+
         private string Choices()
         {
             return places.DataFolder + "\n" + places.Basalt + "\n" + places.BasaltConfig;
@@ -285,7 +324,8 @@ namespace SystemFactory.Desktop
         {
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreHostObjectsAllowed = false;
-            core.Settings.IsWebMessageEnabled = false;
+            core.Settings.IsWebMessageEnabled = true; // see Heard
+            core.WebMessageReceived += Heard;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;

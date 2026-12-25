@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 import { DRAWER, NARROW, useMedia, useReducedMotion, useRunState, useTheme } from "./lib/hooks";
 import { words } from "./lib/format";
+import { onProject } from "./lib/host";
 import { LivePanel } from "./live/LivePanel";
-import { focusedRun, setMode, start, tick, useStore } from "./store";
+import { focusedRun, projectChanged, setMode, start, tick, useStore } from "./store";
 import { Center } from "./views/Center";
 import { Configuration } from "./views/Configuration";
 import { Evaluations } from "./views/Evaluations";
@@ -41,6 +42,7 @@ export function App() {
   const [wantLeft, setLeft] = useState(true), [wantRight, setRight] = useState(true), left = wantLeft && !narrow, right = wantRight && !compact;
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: `sf-${compact ? "tablet" : innerWidth >= 2400 ? "wide" : "desk"}`, panelIds: [...(left ? ["side"] : []), "center", ...(right ? ["live"] : [])] });
   useEffect(start, []);
+  useEffect(() => onProject((id) => void projectChanged(id)), []);
   useEffect(() => {
     let frame = requestAnimationFrame(function loop(t) { tick(t); frame = requestAnimationFrame(loop); });
     return () => cancelAnimationFrame(frame);

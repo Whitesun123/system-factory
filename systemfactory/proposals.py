@@ -22,6 +22,7 @@ from .inference import parse_reply, stored_config, target_session
 from .ledger import BudgetRefused
 from .llm import NEEDS_HUMAN, NO_REPLY, InvalidModelOutput, ProviderError
 from .requirements_index import Requirement
+from .role_support import is_test
 from .reviewers import function_inventory, validate_check
 from .v2.agents.ports import Check, Plan
 from .v2.config.load import ConfigError
@@ -86,8 +87,7 @@ class CheckProposal:
 def is_source(path: str) -> bool:
     """Whether a tracked file is code that a plan may change: Python, and neither a test nor packaging."""
     p = PurePosixPath(path)
-    return (p.suffix == ".py" and "tests" not in p.parts and p.name not in ("conftest.py", "setup.py")
-            and not p.name.startswith("test_") and not p.name.endswith("_test.py"))
+    return p.suffix == ".py" and p.name != "setup.py" and not is_test(path)
 
 
 def check_plan(data: Mapping[str, Any], sources: Sequence[str], requirements: Sequence[Requirement]) -> Verdict[Plan]:

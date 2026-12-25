@@ -24,7 +24,7 @@ namespace SystemFactory.Desktop
         private readonly Dictionary<string, List<Control>> rows = new Dictionary<string, List<Control>>();
         private bool dockerReady, imageReady, working;
         private readonly Button build = new Button(), check = new Button(), start = new Button();
-        private readonly Job job = new Job(); // closing this window also ends a build that is under way
+        private readonly Commands commands; // closing this window also ends a build that is under way
 
         private readonly Button cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
         private readonly List<Label> texts = new List<Label>(); // as wide as the window allows
@@ -37,6 +37,7 @@ namespace SystemFactory.Desktop
         public SetupWindow(Places places)
         {
             this.places = places;
+            commands = new Commands(places, this);
             Text = "Set up System Factory";
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font = new Font("Segoe UI", 9.5F);
@@ -207,7 +208,7 @@ namespace SystemFactory.Desktop
                 }
                 Places.Prepare(data);
                 Work(true);
-                string problem = Json.Text(Json.Read(await Run("protect " + choice + " --seen " + (stored == "" ? "none" : stored), null, data)), "problem");
+                string problem = Json.Text(Json.Read(await commands.Run("protect " + choice + " --seen " + (stored == "" ? "none" : stored), null, data)), "problem");
                 if (problem != "") throw new InvalidOperationException(problem);
                 save();
                 ProtectionChanged = choice != stored;
@@ -247,7 +248,7 @@ namespace SystemFactory.Desktop
             try
             {
                 data = ChosenFolder();
-                answer = await Run("check", null, data);
+                answer = await commands.Run("check", null, data);
             }
             catch (Exception e) { problem = e.Message; }
             if (IsDisposed) return;
@@ -320,48 +321,15 @@ namespace SystemFactory.Desktop
             output.Visible = true;
             ((ScrollableControl)output.Parent).ScrollControlIntoView(output);
             check.Enabled = start.Enabled = build.Enabled = false;
-            try { await Run("build-image", delegate(string line) { output.AppendText(line + "\r\n"); }); }
+            try { await commands.Run("build-image", delegate(string line) { output.AppendText(line + "\r\n"); }); }
             catch (Exception e) { output.AppendText(e.Message); }
             if (!IsDisposed) await Check();
-        }
-
-        /// <summary>Runs one action and returns its last line. `each` gets every line, on this window's thread.</summary>
-        private Task<string> Run(string action, Action<string> each, string data = null)
-        {
-            var done = new TaskCompletionSource<string>();
-            var process = new Process { StartInfo = Backend.Command(places, action, data), EnableRaisingEvents = true };
-            string last = "", complaint = "";
-            DataReceivedEventHandler read = delegate(object s, DataReceivedEventArgs e)
-            {
-                if (string.IsNullOrEmpty(e.Data)) return;
-                if (each == null) last = e.Data;
-                else if (IsHandleCreated) try { BeginInvoke(each, e.Data); } catch (InvalidOperationException) { }
-            };
-            process.OutputDataReceived += read;
-            if (each != null) process.ErrorDataReceived += read;
-            else process.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (!string.IsNullOrEmpty(e.Data)) complaint = e.Data; };
-            process.Exited += delegate
-            {
-                process.WaitForExit();
-                if (each == null && last == "") done.TrySetException(new InvalidOperationException("The program gave no answer. " + complaint));
-                else done.TrySetResult(last);
-            };
-            try
-            {
-                process.Start();
-                job.Add(process);
-                process.StandardInput.Close();
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
-            }
-            catch (Exception e) { done.TrySetException(e); }
-            return done.Task;
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             base.OnFormClosed(e);
-            job.Dispose();
+            commands.Dispose();
         }
     }
 }

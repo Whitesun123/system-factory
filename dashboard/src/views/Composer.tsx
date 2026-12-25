@@ -1,7 +1,8 @@
-import { ArrowUp, MessageSquare, Paperclip, Play, Square, Workflow, X } from "lucide-react";
+import { ArrowUp, FolderPlus, MessageSquare, Paperclip, Play, Square, Workflow, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { attempt, ensureTalk, loadTalk, sendChat, setMode, startRun, useStore } from "../store";
+import { askToAdd, askToUpdate, hasWindow, onProject } from "../lib/host";
+import { attempt, chosenProject, ensureTalk, loadTalk, sendChat, setMode, setSettings, startRun, useStore } from "../store";
 import type { Attachment } from "../types";
 
 const MAX_FILE_BYTES = 200_000;
@@ -73,13 +74,19 @@ function ModelSelect({ role, setRole }: { role: string; setRole: (r: string) => 
   return <select aria-label="Model" value={role} onChange={(e) => setRole(e.target.value)}>{ROLES.map(([id, name]) => <option key={id} value={id}>{targets[id] ? `${targets[id]} (${name.toLowerCase()})` : name}</option>)}</select>;
 }
 
+const IN_WINDOW = "Available in the Windows program. From source: python -m systemfactory add-project <folder>";
+
 function Task({ busy, setBusy }: { busy: boolean; setBusy: (b: boolean) => void }) {
   const session = useStore((s) => s.session), configured = !!session?.config && !session.config.problem;
-  const [title, setTitle] = useState(""), [body, setBody] = useState(""), [sample, setSample] = useState(""), [other, setOther] = useState("");
+  const [title, setTitle] = useState(""), [body, setBody] = useState(""), [sample, setSample] = useState("");
   const [models, setModels] = useState<"simulated" | "configured">("simulated"), [profile, setProfile] = useState("");
   const [adds, setAdds] = useState(false), [hidden, setHidden] = useState(""), feature = adds && !sample, ready = !feature || (models === "configured" && hidden.trim() !== "");
   const chosen = session?.samples.find((s) => s.key === sample), projects = session?.projects ?? [];
-  const project = chosen?.project ?? (other || session?.project || "");
+  const remembered = useStore(chosenProject), setOther = (id: string) => setSettings({ project: id });
+  const current = chosen ? projects.find((p) => p.id === chosen.project) : remembered;
+  const project = current?.id ?? "";
+  const picked = useRef(sample); picked.current = sample;
+  useEffect(() => onProject((id) => { if (id && picked.current) { setSample(""); setTitle(""); setBody(""); } }), []); // a sample belongs to its own project; the app selects the new one
   const choose = (key: string) => { const s = session?.samples.find((x) => x.key === key); setSample(key); if (s) { setTitle(s.title); setBody(s.body); setOther(s.project); } };
   const start = async () => {
     setBusy(true);
@@ -94,10 +101,13 @@ function Task({ busy, setBusy }: { busy: boolean; setBusy: (b: boolean) => void 
       {feature && <><textarea aria-label="Checks that no agent sees" className="mono small" style={{ borderTop: "1px solid var(--line)" }} maxLength={8000} value={hidden} onChange={(e) => setHidden(e.target.value)}
         placeholder={">>> from shopcart.cart import price_label\n>>> price_label(12.5)\n'$12.50'"} />
         <p className="hint">Put examples like these into the description too: the agents work from those. The checks here stay hidden from every agent and decide at the end. Use other values, one call of a function each.{models === "simulated" && " A feature needs configured models."}</p></>}
+      {current?.own && body.trim() !== "" && !body.includes(">>>") && <p className="hint">Add an example that can be run: a line with <code>&gt;&gt;&gt;</code> and a call of your code, and below it the correct result. Without one the workflow stops, because nothing could prove the change.</p>}
       <div className="tools">
         <label className="row small"><input type="checkbox" checked={feature} onChange={(e) => { setAdds(e.target.checked); setSample(""); }} />New feature</label>
         <select aria-label="Sample task" value={sample} onChange={(e) => choose(e.target.value)}><option value="">Sample tasks</option>{projects.map((p) => <optgroup key={p.id} label={p.id}>{session?.samples.filter((s) => s.project === p.id).map((s) => <option key={s.key} value={s.key}>{s.title}</option>)}</optgroup>)}</select>
         <select aria-label="Project" title={projects.find((p) => p.id === project)?.summary} value={project} onChange={(e) => { setOther(e.target.value); setSample(""); }}>{projects.map((p) => <option key={p.id} value={p.id}>{p.id}</option>)}</select>
+        {current?.own ? <button className="button quiet" disabled={!hasWindow()} title={hasWindow() ? "Copy the folder again, or remove the project from the list" : IN_WINDOW} onClick={() => askToUpdate(project)}>Update</button> : null}
+        <button className="button quiet" disabled={!hasWindow()} title={hasWindow() ? "Work on a Python project of yours" : IN_WINDOW} onClick={askToAdd}><FolderPlus size={13} />Add project</button>
         <select aria-label="Models" value={models} onChange={(e) => setModels(e.target.value as typeof models)}><option value="simulated">Simulated models</option><option value="configured" disabled={!configured}>{configured ? "Configured models" : session?.config?.problem ? "Configuration has a problem" : "Configured models (none loaded)"}</option></select>
         <div className="segmented" role="group" aria-label="Profile" title={models === "simulated" ? "Profiles choose between configured models" : undefined}>{["economy", "balanced", "quality"].map((p) =>
           <button key={p} disabled={models === "simulated"} aria-pressed={models === "configured" && (profile || session?.config?.profile) === p} onClick={() => setProfile(p)}>{p[0]!.toUpperCase() + p.slice(1)}</button>)}</div>

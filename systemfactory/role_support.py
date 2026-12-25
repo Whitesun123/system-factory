@@ -5,7 +5,7 @@ Importers outside the package keep using `systemfactory.roles`, which re-exports
 from __future__ import annotations
 
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import gitops, loop, worktrees
 from .context import BlockedError, StepContext
@@ -43,7 +43,14 @@ def start_commit(ctx: StepContext) -> str:
 
 def repo_python_files(ctx: StepContext) -> list[str]:
     files = ctx.git.out(ctx.wf["repo"], "ls-tree", "-r", "--name-only", start_commit(ctx)).splitlines()
-    return [f for f in files if f.endswith(".py") and not f.startswith("tests/")]
+    return [f for f in files if f.endswith(".py") and not is_test(f)]
+
+
+def is_test(path: str) -> bool:
+    """Whether a file belongs to the project's tests, by the places and names pytest uses. No role may change those."""
+    p = PurePosixPath(path)
+    return bool({"tests", "test"} & set(p.parts[:-1])) or p.name == "conftest.py" or p.name.startswith("test_") or \
+        p.name.endswith("_test.py")
 
 
 def worktree_owner(ctx: StepContext) -> worktrees.Owner:

@@ -343,6 +343,38 @@ def without_docker(folder: Path, data: Path) -> None:
         del os.environ["SF_DOCKER"]
 
 
+def a_project_of_ones_own(folder: Path, to: Path) -> None:
+    """What the project dialog runs, in the built program and without Docker; then a task in the added project."""
+    mine, data = to / "Mein Lädchen & Co", to / "data"
+    for name, text in {"shop/__init__.py": "", "shop/prices.py": "LIMIT = 10\n\n\ndef cheap(price):\n    return price < LIMIT\n", ".env": "KEY=1\n",
+                       "tests/test_prices.py": "from shop.prices import cheap\n\n\ndef test_cheap():\n    assert cheap(3)\n"}.items():
+        (mine / name).parent.mkdir(parents=True, exist_ok=True)
+        (mine / name).write_text(text, encoding="utf-8")
+    before = tree(mine)
+
+    def run(*action: str, **given: str) -> dict[str, Any]:
+        env = {**os.environ, "SF_DATA_DIR": str(data), "SF_DOCKER": "no-docker-here", "PYTHONUTF8": "1", **given}
+        out = subprocess.run([str(folder / "runtime/python.exe"), "-B", "-s", "-m", "systemfactory", "desktop", *action],
+                             cwd=folder / "app", env=env, capture_output=True, text=True, encoding="utf-8").stdout.splitlines()
+        return dict(json.loads(out[-1])) if out else {"problem": "no answer"}
+    run("protect", "appcontainer")
+    found = run("project-look", SF_PROJECT_FOLDER=str(mine))
+    check(f"a folder is looked at before it is copied {found.get('problem')}", found.get("files") == 3 and "may hold passwords" in str(found["left_out"]))
+    added = run("project-add", SF_PROJECT_FOLDER=str(mine))
+    check(f"its tests run locked in and it is added {added.get('problem')}", added.get("tests") == 1 and tree(mine) == before)
+    program = Program(folder, data)
+    base = program.ready()
+    offered = [p["id"] for p in ask(f"{base}/api/v2/session")["projects"]]
+    body = "A price of exactly 10 is cheap too. This is wrong.\n\n```python\n>>> from shop.prices import cheap\n>>> cheap(10)\nTrue\n```\n"
+    made = ask(f"{base}/api/v2/runs", {"mode": "simulated", "project": added.get("id"), "title": "The price 10 is not cheap", "body": body})
+
+    def state() -> str:
+        return next(str(r["state"]) for r in ask(f"{base}/api/v2/runs") if r["id"] == made["id"])
+    until(RUN_SECONDS, lambda: state() not in ("queued", "running"))
+    check(f"a task in it runs to the decision ({state()})", added.get("id") in offered and state() == "awaiting_approval")
+    check("the folder is untouched and the window closes", tree(mine) == before and program.close() and program.nothing_left())
+
+
 def movable(folder: Path, to: Path) -> bool:
     try:
         folder.rename(to)
@@ -393,6 +425,7 @@ def main() -> None:
         a_missing_drive(folder, place / "missing")
         a_model_server(folder, place / "server")
         without_docker(folder, place / "windows" / "data")
+        a_project_of_ones_own(folder, place / "own")
         a_folder_that_has_docker(folder, place / "setup")
         a_portable_copy(next(OUT.glob("*-portable.zip")), place / "portable")
         if args.installer:

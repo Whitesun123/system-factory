@@ -39,6 +39,10 @@ Code written by a model runs on your computer when it is tested. Something has t
 
 Technically it is an [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) without any capability, in a job object with limits: [appcontainer.py](../../systemfactory/appcontainer.py), [winlock.py](../../systemfactory/winlock.py), and [the attacks it is tested with](../../tests/v2/test_appcontainer.py).
 
+## Your own projects
+
+**Add project**, below the task text or in the File menu, copies a folder of yours into the data folder and runs its tests, locked in by the chosen protection. [The guide](USER_GUIDE.md#7-use-your-own-project) says what it needs and what is left out. The folder can only be chosen in this window: a web page or a model can ask for the window to open and nothing more. In a browser the button is disabled.
+
 ## Local models
 
 In File, Setup you can choose `basalt.exe` and its configuration file. The program then starts Basalt when its window opens and stops it when the window closes. Leave both empty to start it yourself.
@@ -82,7 +86,7 @@ python desktop/rehearse.py --installer
 
 The build downloads Python, WebView2 and Inno Setup from NuGet into `build/cache` and checks them against hashes in [build.py](../../desktop/build.py). The Python packages are pinned by hash in [requirements.lock](../../desktop/requirements.lock). The window is compiled with the C# compiler that is part of Windows. Nothing is installed on the building computer.
 
-The rehearsal opens the real program and checks the start, a simulated workflow, a workflow locked in by Windows without Docker, a data folder that keeps its Docker choice, closing, a crash of the backend, a killed window, a portable copy that moves, and install, update and uninstall. It loads no model and asks no provider.
+The rehearsal opens the real program and checks the start, a simulated workflow, a workflow locked in by Windows without Docker, a data folder that keeps its Docker choice, adding a project and running a task in it, closing, a crash of the backend, a killed window, a portable copy that moves, and install, update and uninstall. It loads no model and asks no provider.
 
 A release is built from a clean, pushed commit; `app/BUILD.json` names it, and so does the evidence of every workflow.
 

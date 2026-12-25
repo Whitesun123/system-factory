@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { Dot } from "../components";
 import { DRAWER, useFocus, useRunState, useTick } from "../lib/hooks";
 import { ago } from "../lib/format";
-import { go, now, removeTalk, renameTalk, setMode, useStore, type Page } from "../store";
+import { chosenProject, go, now, removeTalk, renameTalk, setMode, useStore, type Page } from "../store";
 import type { ConversationHead, Run } from "../types";
 import type { AgentState } from "../lib/run";
 import { ACTIVITY_NAMES } from "../live/quality";
@@ -15,11 +15,11 @@ const PAGES = [["models", "Models", Boxes], ["providers", "Providers", PlugZap],
 export function Sidebar() {
   useTick(15_000);
   const { mode, page, conversations, session, demo } = useStore(), run = useFocus();
-  const projects = session?.projects.length ?? 0;
+  const projects = session?.projects.length ?? 0, project = useStore((s) => chosenProject(s)?.id);
   return (
     <aside className="sidebar" aria-label="Navigation">
       <div className="top">
-        <div className="workspace"><FolderGit2 size={16} className="muted" /><div className="grow"><div className="clip" style={{ fontWeight: 550 }}>{mode === "demo" ? demo?.project ?? "…" : session?.project ?? "…"}</div><div className="faint small">{mode === "demo" ? "Invented project" : projects > 1 ? `Managed repository, 1 of ${projects}` : "Managed repository"}</div></div></div>
+        <div className="workspace"><FolderGit2 size={16} className="muted" /><div className="grow"><div className="clip" style={{ fontWeight: 550 }}>{mode === "demo" ? demo?.project ?? "…" : project ?? "…"}</div><div className="faint small">{mode === "demo" ? "Invented project" : projects > 1 ? `Managed repository, 1 of ${projects}` : "Managed repository"}</div></div></div>
         <button className="button" onClick={() => { if (mode === "demo") setMode("live"); go({ kind: "conversation", id: null }); }}><Plus size={15} />New conversation</button>
       </div>
       <div className="scroll">

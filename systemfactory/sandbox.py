@@ -172,10 +172,24 @@ class Git:
         # A hooks path System Factory never creates disables every hook; fsmonitor would spawn a configured command.
         self.no_hooks = str(Path(gitconfig).with_name("git-hooks-disabled"))
 
-    def run(self, cwd: Path | str, *args: str, check: bool = True, extra_env: dict | None = None) -> CommandResult:
-        argv = ["git", "-c", "core.autocrlf=false", "-c", f"user.name={AGENT_NAME}",
+    def _argv(self, args: tuple[str, ...]) -> list[str]:
+        return ["git", "-c", "core.autocrlf=false", "-c", f"user.name={AGENT_NAME}",
                 "-c", f"user.email={AGENT_EMAIL}", "-c", "commit.gpgsign=false",
                 "-c", f"core.hooksPath={self.no_hooks}", "-c", "core.fsmonitor=false", *_no_external_programs(args)]
+
+    def listing(self, cwd: Path | str, *args: str, extra_env: dict | None = None) -> str:
+        """Standard output alone and unchanged: a warning must not look like the name of a file."""
+        try:
+            done = subprocess.run(self._argv(args), cwd=str(cwd), env={**self.env, **(extra_env or {})}, timeout=self.timeout,
+                                  stdin=subprocess.DEVNULL, capture_output=True)
+        except subprocess.TimeoutExpired as e:
+            raise GitError(f"git {args[0]} took longer than {self.timeout:.0f} seconds") from e
+        if done.returncode:
+            raise GitError(f"git {args[0]} failed ({done.returncode}): {done.stderr.decode('utf-8', 'replace').strip()[-800:]}")
+        return done.stdout.decode("utf-8", "replace")
+
+    def run(self, cwd: Path | str, *args: str, check: bool = True, extra_env: dict | None = None) -> CommandResult:
+        argv = self._argv(args)
         res = run_command(argv, cwd, timeout=self.timeout, env={**self.env, **(extra_env or {})})
         if check and not res.ok:
             raise GitError(f"git {' '.join(args)} failed ({res.exit_code}): {res.output.strip()[-800:]}")

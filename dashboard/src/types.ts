@@ -110,7 +110,7 @@ export interface ConfigEdit { base_sha256: string; profile: string; limits: Reco
 export interface ConfigSummary { sha256: string; mode: string; profile: string; problem: string | null; inactive: string[] }
 export interface Session {
   version: string; demo: boolean; configured: boolean; at: number; project: string; config: ConfigSummary | null;
-  projects: { id: string; summary: string }[];
+  projects: { id: string; summary: string; own: boolean }[];
   samples: { key: string; project: string; label: string; title: string; body: string }[];
 }
 export interface Provider {

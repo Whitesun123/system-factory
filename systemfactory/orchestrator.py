@@ -81,12 +81,12 @@ class Orchestrator:
         """
         if repo and project:
             raise ValueError("name a registered project or a repository, not both")
-        registered: projects.Project | None = projects.get(project or projects.DEFAULT)
+        registered: projects.Project | None = projects.get(project or projects.DEFAULT, self.settings)
         if repo:
             repo = Path(repo)
             registered = projects.at(self.settings, repo)
         else:
-            repo = projects.get(project or projects.DEFAULT).repo(self.settings)
+            repo = projects.get(project or projects.DEFAULT, self.settings).repo(self.settings)
         requested = dict(options or {})
         if runtime and requested.get("runtime") and requested["runtime"] != runtime:
             raise ValueError(f"runtime {runtime!r} contradicts options.runtime {requested['runtime']!r}")
@@ -98,6 +98,8 @@ class Orchestrator:
         if runtime not in policy_mod.RUNTIME_MODE:
             raise ValueError(f"unknown runtime {runtime!r} (expected simulated or ollama)")
         if not (repo / ".git").exists():
+            if registered and registered.template is None:
+                raise ValueError(f"the copy of project {registered.id} is missing; add its folder again")
             raise ValueError(f"target repository not initialised: {repo} (run `python -m systemfactory init-demo`)")
         if not title.strip():
             raise ValueError("issue title is required")

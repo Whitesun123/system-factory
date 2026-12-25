@@ -16,7 +16,7 @@ export type { Page, Spot } from "./lib/route";
 export type Theme = "system" | "light" | "dark";
 /** `null` follows the present; otherwise a recorded moment is replayed. */
 export interface Playback { runId: number; at: number; playing: boolean; speed: number }
-export interface Settings { quality: Quality; density: Density; motion: "system" | "reduced" | "full"; actor: string; theme: Theme; diff: "unified" | "split" }
+export interface Settings { quality: Quality; density: Density; motion: "system" | "reduced" | "full"; actor: string; project: string; theme: Theme; diff: "unified" | "split" }
 
 const HISTORY = 600;
 export const STALE_SECONDS = 10;
@@ -44,7 +44,7 @@ export const useStore = create<State>(() => ({
   mode: new URLSearchParams(location.search).get("mode") === "demo" ? "demo" : "live",
   page: { kind: "conversation", id: null }, spot: null, filter: NO_FILTER, comments: {}, list: false, drawer: false, view: "network", selected: null, session: null, connection: "connecting", synced: false,
   lastSeen: null, clockOffset: 0, readings: [], runs: [], loaded: {}, demo: null, conversations: [], talks: {}, drafts: {},
-  modelLog: [], facts: [], playback: null, compose: "workflow", visit: 0, notice: null, settings: saved<Settings>("sf-settings", { quality: "auto", density: "standard", motion: "system", actor: "", theme: "dark", diff: "unified" }),
+  modelLog: [], facts: [], playback: null, compose: "workflow", visit: 0, notice: null, settings: saved<Settings>("sf-settings", { quality: "auto", density: "standard", motion: "system", actor: "", project: "", theme: "dark", diff: "unified" }),
 }));
 const { getState: get, setState: set } = useStore;
 
@@ -274,6 +274,16 @@ export async function startRun(body: StartRun): Promise<boolean> {
   const made = await attempt(() => api.start({ ...body, conversation }));
   await attempt(() => Promise.all([loadTalk(conversation), refreshRuns(), ...(made ? [loadRun(made.id)] : [])]));
   return made !== undefined;
+}
+/** The project the person chose last, or the included one when that is no longer offered. */
+export const chosenProject = (s: State) => s.session?.projects.find((p) => p.id === s.settings.project) ?? s.session?.projects.find((p) => p.id === s.session?.project);
+/** The window added, updated or removed ("") a project. */
+export async function projectChanged(id: string): Promise<void> {
+  await refreshSession();
+  if (!id) return;
+  setSettings({ project: id });
+  set({ compose: "workflow" });
+  if (get().mode === "live" && get().page.kind !== "conversation") go({ kind: "conversation", id: null });
 }
 export async function sendChat(text: string, role: string, attachments: string[]): Promise<boolean> {
   const id = await ensureTalk(text);

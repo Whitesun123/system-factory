@@ -74,7 +74,7 @@ def test_the_hidden_check_of_a_task_asks_for_what_its_issue_says(task, tmp_path)
     from systemfactory.execution import resolve_backend
     cases = {c.id: c for c in suite.load("tasks").cases}
     assert set(cases) == set(SOLUTIONS)
-    shutil.copytree(projects.get(cases[task].content["project"]).template, tmp_path / "repo")
+    shutil.copytree(projects.PROJECTS[cases[task].content["project"]].template, tmp_path / "repo")
     passes = lambda: run_oracle(cases[task].oracle, tmp_path / "repo", resolve_backend("local", require_isolation=False), require_container=False).passed  # noqa: E731
     assert passes() is False
     for path, old, new in SOLUTIONS[task]:

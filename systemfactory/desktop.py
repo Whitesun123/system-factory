@@ -19,7 +19,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import IO, Any
 
-from . import companion, leftovers, migrations
+from . import companion, leftovers, migrations, own_projects
 from .appcontainer import AppContainerBackend
 from .config import PROJECT_ROOT, Settings
 from .execution import SANDBOX_IMAGE
@@ -31,12 +31,13 @@ TEMPLATE = PROJECT_ROOT / "models" / "system-factory.managed.json"
 PORT = 8760  # the usual one, so that the window keeps what it stored for this address
 CHECK_SECONDS = 20
 BUILD_SECONDS = 1800
+PROJECT_ACTIONS = ("project-look", "project-add", "project-remove")
 _saying = threading.Lock()
 
 
 def add_parser(sub: Any) -> None:
     p = sub.add_parser("desktop", help="used by the desktop window: checks, sandbox image, server, clean-up")
-    p.add_argument("action", choices=["check", "build-image", "serve", "clean", "protect"])
+    p.add_argument("action", choices=["check", "build-image", "serve", "clean", "protect", *PROJECT_ACTIONS])
     p.add_argument("protection", nargs="?", choices=["docker", "appcontainer"], help="for protect: what locks in model-written code")
     p.add_argument("--seen", choices=["none", "docker", "appcontainer"], help="for protect: what the person was shown as stored")
 
@@ -47,6 +48,8 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
         return 0
     if args.action == "protect":
         return protect(settings, args.protection or "docker", args.seen)
+    if args.action in PROJECT_ACTIONS:
+        return project(settings, args.action)
     if args.action == "build-image":
         return build_image()
     if args.action == "clean":
@@ -93,6 +96,26 @@ def protect(settings: Settings, choice: str, seen: str | None = None) -> int:
         print(json.dumps({"problem": str(e)}))
         return 1
     print(json.dumps({"problem": ""}))
+    return 0
+
+
+def project(settings: Settings, action: str) -> int:
+    """For the window's project dialog, which passes folder and name in the environment: no quoting can go wrong."""
+    folder, name = os.environ.get("SF_PROJECT_FOLDER", ""), os.environ.get("SF_PROJECT_NAME", "")
+    try:
+        if action == "project-look":
+            answer = own_projects.look(settings, folder, name)
+        elif action == "project-add":
+            chosen = replace(settings, isolation=load(prepare(settings.data_dir)).execution)
+            entry = own_projects.add(chosen, folder, name, os.environ.get("SF_PROJECT_SEEN", ""))
+            answer = {"id": entry.id, "summary": entry.summary, "tests": entry.tests or 0}
+        else:
+            own_projects.remove(settings, name)
+            answer = {"id": name}
+    except (*own_projects.FAILURES, ConfigError) as e:
+        print(json.dumps({"problem": str(e), "changed": isinstance(e, own_projects.FolderChanged)}))
+        return 1
+    print(json.dumps({"problem": "", **answer}))
     return 0
 
 

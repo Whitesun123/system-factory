@@ -131,6 +131,27 @@ def _db_command(settings: Settings, args: argparse.Namespace) -> None:
               f"every lease fenced); the previous database was saved to {aside}")
 
 
+def _own_project(settings: Settings, args: argparse.Namespace) -> None:
+    from . import own_projects
+    try:
+        if args.cmd == "remove-project":
+            own_projects.remove(settings, args.name)
+            print(f"{args.name} is no longer offered; its copy and workflows stay")
+            return
+        folder = str(args.folder.resolve())
+        found = own_projects.look(settings, folder, args.name)
+        for line in found["left_out"]:
+            print(f"left out: {line}")
+        for name in found["suspicious"]:
+            print(f"would be copied, but it seems to hold a key: {name}")
+        if found["suspicious"] and not args.yes:
+            sys.exit("not added: look at those files first, then repeat with --yes")
+        entry = own_projects.add(settings, folder, args.name, found["seen"])
+        print(f"{entry.id}: {entry.summary}")
+    except own_projects.FAILURES as e:
+        sys.exit(f"nothing changed: {e}")
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="systemfactory", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -138,10 +159,17 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("--project", choices=list(projects.PROJECTS), help="only this one")
     sp.add_argument("--force", action="store_true",
                     help=f"recreate one project's repository and its worktrees (default: {projects.DEFAULT})")
+    sp = sub.add_parser("add-project", help="copy a Python project of yours into the data folder and offer it for work; again "
+                                            "for the same folder: update the copy")
+    sp.add_argument("folder", type=Path)
+    sp.add_argument("--name", default="", help="default: made from the folder's name")
+    sp.add_argument("--yes", action="store_true", help="also copy files that seem to hold a key")
+    sp = sub.add_parser("remove-project", help="no longer offer an added project; its copy and workflows stay")
+    sp.add_argument("name")
     sub.add_parser("projects", help="list the registered projects, their pinned base commits and sample tasks")
     sp = sub.add_parser("submit", help="submit an issue")
     sp.add_argument("--sample", choices=sorted(projects.sample_keys()))
-    sp.add_argument("--project", choices=list(projects.PROJECTS), help="with --title: the project to work on")
+    sp.add_argument("--project", help="with --title: the project to work on (see `projects`)")
     sp.add_argument("--title")
     sp.add_argument("--body", default="")
     sp.add_argument("--fault", action="append", metavar="STEP=N",
@@ -264,14 +292,17 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.cmd == "init-demo":
         if args.force or args.project:
-            print(projects.create(settings, projects.get(args.project or projects.DEFAULT), force=args.force))
+            print(projects.create(settings, projects.PROJECTS[args.project or projects.DEFAULT], force=args.force))
         else:
             print("\n".join(projects.create_all(settings)))
         return
+    if args.cmd in ("add-project", "remove-project"):
+        _own_project(settings, args)
+        return
     if args.cmd == "projects":
-        for project in projects.PROJECTS.values():
+        for project in projects.known(settings).values():
             print(f"{project.id}: {project.summary}\n  base {project.base_commit[:10]}, image {project.image}, "
-                  f"tests: python {' '.join(project.test_command)}\n  samples: {', '.join(project.samples)}")
+                  f"tests: python {' '.join(project.test_command)}\n  samples: {', '.join(project.samples) or 'none'}")
         return
     if args.cmd == "runtime":
         print(json.dumps(runtime_info(settings), indent=2))

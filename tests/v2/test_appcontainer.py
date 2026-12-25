@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import sysconfig
@@ -158,10 +159,11 @@ many = []
 def spawn():
     for i in range(200): many.append(subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE))
 attempt("processes", spawn)
-print("COUNT", len(many))
+sys.stdout.write(f"COUNT {sum(p.poll() is None for p in many)};")  # in one piece, and at the same time: one that ended makes room for another
 ''', timeout=90)
     assert "DENIED memory" in done.output and "DID processes" not in done.output, done.output[-600:]
-    assert "COUNT" not in done.output or int(done.output.split("COUNT")[1].split()[0]) < 128
+    count = re.search(r"COUNT (\d+);", done.output)
+    assert ("COUNT" not in done.output) if count is None else int(count[1]) < 128, done.output[-600:]
     monkeypatch.setattr(appcontainer, "SCRATCH_BYTES", 5 << 20)
     done = run('''
 import tempfile, time

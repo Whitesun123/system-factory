@@ -95,7 +95,7 @@ def install(app: FastAPI, orch: Orchestrator, models: ModelActivity, *, config: 
     def session() -> dict[str, Any]:
         return {"version": app.version, "demo": demo, "configured": config.current is not None, "at": time.time(),
                 "project": orch.settings.demo_repo.name, "config": providers.summary(),
-                "projects": [{"id": p.id, "summary": p.summary} for p in projects.PROJECTS.values()],
+                "projects": [{"id": p.id, "summary": p.summary, "own": p.template is None} for p in projects.known(orch.settings).values()],
                 "samples": [{"key": k, "project": p.id, "label": v["label"], "title": v["title"], "body": v["body"]}
                             for p in projects.PROJECTS.values() for k, v in p.samples.items()]}
 

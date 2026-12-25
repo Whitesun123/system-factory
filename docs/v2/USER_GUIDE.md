@@ -105,32 +105,35 @@ git apply --check "$env:TEMP\change.patch"
 git apply "$env:TEMP\change.patch"
 ```
 
-Then run your own tests and commit. `--check` changes nothing; it says whether the patch fits.
+If it says the patch does not apply and your files have Windows line endings, write `git -c core.autocrlf=true apply` instead of `git apply`. Then run your own tests and commit. `--check` changes nothing; it says whether the patch fits.
 
 If a workflow is **blocked** or **failed**, it says why. Usual reasons: the example already passes, the example has a mistake, Docker was chosen and is not running, or the models did not find a solution. Correct the description and start again. A blocked workflow is a safe result: nothing wrong was offered to you.
 
 ## 7. Use your own project
 
-There is no button for this yet. A project is registered in the code, so you need the source version. The project must be Python with pytest tests that pass, and need no packages beyond the standard library and pytest.
+System Factory works on a copy. Your folder is never changed.
 
-1. Copy your project without its `.git` folder to `demo/<name>_template`. Leave out secrets.
-2. In [systemfactory/projects.py](../../systemfactory/projects.py), add it above `PROJECTS` and to the list there:
+**It must be** written in Python, need no packages beyond the standard library and pytest, and keep its code in the main folder or in packages there, not in a folder named `src`. Its tests must pass. A project without tests works too, but then nothing checks that the rest still works.
 
-   ```python
-   MINE = Project("mine", "What it does", PROJECT_ROOT / "demo" / "mine_template", "0" * 40, "Initial import", {})
-   PROJECTS: Mapping[str, Project] = {p.id: p for p in (SHOPCART, TIMESHEET, MINE)}
-   ```
-3. Create its repository and read the number of its first commit:
+1. Below the task text, press **Add project** (or File, Add project).
+2. Choose the folder. The window shows how many files would be copied, what is left out, and which files seem to hold a key or a password. Look at those before you go on. With cloud models, the provider receives code of this project.
+3. Press **Add**. Its tests run once, locked in by the protection you chose. Then the project is selected.
+4. Write what should be done and start, as in steps 4 and 5. A bug needs an example that can be run, with `>>>`. Without one the workflow stops and says so.
 
-   ```powershell
-   python -m systemfactory init-demo --project mine --force
-   git -C data/repos/mine rev-parse HEAD
-   ```
-4. Put that number in place of `"0" * 40` and restart. The project appears in the project list.
+Left out: files that usually hold secrets, such as `.env` and private keys; whatever Git ignores there; links; other repositories inside; files over 5 MB. Your personal list of ignored files for all repositories is not used. The limits are 5,000 files and 200 MB.
 
-Every workflow starts from this commit. To continue from an approved change, copy the new state into the template and repeat steps 3 and 4. `--force` replaces the repository in the data folder, so first take over the changes you want to keep.
+- **After you changed your project**, choose it and press **Update**. New workflows use the new state; those already started keep the old one.
+- **After you approved a change**, take it into your folder (step 6), run your tests, then press Update. The next workflow builds on it.
+- **To remove it**, press Update, then Remove from the list. Your folder, the copy and its history stay.
 
-Packages of your own need Docker and a sandbox image of your own: the `image` field in the same file.
+From the source version, which uses Docker:
+
+```powershell
+python -m systemfactory add-project C:\path\to\your\project
+python -m systemfactory remove-project your-project
+```
+
+The same `add-project` command updates it.
 
 ## 8. Everyday habits
 

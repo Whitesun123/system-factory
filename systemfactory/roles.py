@@ -17,6 +17,7 @@ from . import artifact, feature, gitops, loop, proposals, receipts, repair, repr
 from . import reviewers as reviewers_mod
 from .context import BlockedError, PermanentError, StepContext
 from .ledger import overruns
+from .own_projects import NO_TESTS
 from .sandbox import GIT_LOCK, Workspace
 from .statemachine import IT
 from .role_support import (  # noqa: F401  re-exported: evaluation and tests import these from roles
@@ -239,7 +240,9 @@ def reproduce(ctx: StepContext) -> dict:
     baseline = ctx.run_pytest()
     ctx.evidence("test_run", "Baseline suite on base commit", baseline.output[-4000:],
                  exit_code=baseline.exit_code, summary=pytest_summary(baseline.output), commit=base)
-    if not baseline.ok:
+    if baseline.exit_code == NO_TESTS and not baseline.timed_out:
+        ctx.log("The project has no tests yet: only the example below and the reviewers' checks guard this change", level="warning")
+    elif not baseline.ok:
         raise BlockedError("Baseline test suite is already failing on the base commit; "
                            "a human must fix or quarantine pre-existing failures first.")
 
@@ -248,7 +251,10 @@ def reproduce(ctx: StepContext) -> dict:
         raise BlockedError("Issue has no `>>>` reproduction example; asked reporter for reproduction steps.")
 
     issue_id = wf["issue_id"]
-    test_rel = f"tests/test_issue_{issue_id}.py"
+    listed = ctx.git.out(wf["repo"], "ls-tree", "-r", "--name-only", base).lower().splitlines()
+    taken = {name.rsplit("/", 1)[-1] for name in listed}  # pytest refuses two of one name even in different folders
+    names = (f"test_issue_{issue_id}{more}.py" for more in ("", *(f"_{n}" for n in range(2, 1000))))
+    test_rel = "tests/" + next(n for n in names if n not in taken)  # a project may have a test of that name itself
     safe_title = re.sub(r"[^\w .,:()$%#-]", "", wf["issue_title"])[:100]
     ctx.workspace(["tests/test_issue_*.py"]).write_text(
         test_rel, REPRO_TEMPLATE.format(issue_id=issue_id, title=safe_title, example=example))

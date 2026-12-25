@@ -277,6 +277,18 @@ Scope: the desktop program starts and stops Basalt (D109), and offers a protecti
 
 **Remaining risks.** The Windows protection shares the Windows kernel, and code in it can read Windows' own files. A file that the code closed to everybody ends the run, and nothing more runs with this protection until an administrator has deleted it. It was tried on one computer with Windows 11. On Windows, a process that outlives Basalt's launcher ends with the window, not with the backend.
 
+## M9.7 · Projects of one's own · 2026-12-25 (version 2.0.0b3)
+
+Scope: decision D111. **Add project** in the page and in the File menu opens a window: choose a folder, see what would be copied, add it. The program copies the folder, runs its tests locked in and offers the copy for work. It can be updated and removed. From the source, `add-project` and `remove-project` do the same with Docker. A project may now be without tests, and files that belong to tests are never changed by a repair.
+
+**Verification.** 1,405 Python tests passed, 2 were skipped (POSIX only), 103 page tests and 34 browser tests passed. The rehearsal of the built program holds in all 38 checks. The new window was also driven by hand-written clicks in the built program: add, update, remove. That trial is not part of the repeated rehearsal, which runs the same commands without the window. Taking a change into a folder with Windows line endings was tried and is described in the [guide](docs/v2/USER_GUIDE.md).
+
+**Independent review.** Three reviews found 27 points, one of them high: a project whose folder was moved could not be removed in the window. Others: files that only the person's own Git ignores were copied, a project's settings could hide a change from the person who decides, and an interrupted update could block the next one or lose work done by hand in the copy. All were fixed; most have a test. The new tests found two more faults in the corrections, also fixed.
+
+**A test corrected.** The test of the Windows protection counted all programs ever started, not those that run at the same time, which is what the limit is about. Under load some had ended and made room. The limit itself held.
+
+**Remaining risks.** Projects that need other packages, or keep their code in `src`, cannot be added. A task still needs an example that can be run; a plain sentence is not enough (M9.8). No real model has worked on a project added this way. The person's list of ignored files for all repositories is not used.
+
 ## Next action
 
-2026-12-25: 2.0.0b2 is released as a pre-release once the automatic tests of its commit have passed, as the owner permitted. After that, one small paid request for each cloud provider is open; each needs the owner's key and permission.
+2026-12-25: 2.0.0b3 is released as a pre-release once the automatic tests of its commit have passed, as the owner permitted. After that: M9.8, and one small paid request for each cloud provider, each with the owner's key and permission.

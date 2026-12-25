@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ...config import PROJECT_ROOT
-from ...projects import get, sample
+from ...projects import PROJECTS, sample
 
 HELD_OUT = PROJECT_ROOT / "evaluation" / "heldout"
 SUITES = ("held-out", "seen", "tasks")
@@ -113,7 +113,7 @@ def _tasks() -> list[Case]:
     for ident, label in _labels()["tasks"].items():
         if held := bool(label.get("held_out")):
             task: Mapping[str, str] = TASKS[ident]
-            project = get(task["project"])
+            project = PROJECTS[task["project"]]
         else:
             project, task = sample(ident)
         content = {"project": project.id, "base_commit": project.base_commit,
