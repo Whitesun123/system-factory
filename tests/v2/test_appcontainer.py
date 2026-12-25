@@ -373,6 +373,23 @@ def test_only_the_runs_of_ended_programs_are_tidied(backend):
     appcontainer._remove(runs / "alive")
 
 
+def test_a_windows_that_refuses_the_null_device_gets_a_file_instead(tmp_path):
+    """GitHub's Windows does, Windows 11 does not. Seen by starting pytest and a program without output."""
+    code = f'''
+import os, runpy, subprocess, sys
+real = os.open
+def refusing(path, *rest, **more):
+    if str(path).lower() in ("nul", "/dev/null"): raise PermissionError(13, "Permission denied", path)
+    return real(path, *rest, **more)
+os.open = refusing
+runpy.run_path({str(appcontainer.SITE)!r})
+subprocess.run([sys.executable, "-c", "print(1)"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
+print(os.devnull, open(os.devnull).read())
+'''
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**os.environ, "TEMP": str(tmp_path)})
+    assert done.returncode == 0 and str(tmp_path / "nul.txt") in done.stdout, done.stderr
+
+
 # ---- the rules, on every system
 def test_a_waiting_workflow_does_not_keep_the_weaker_protection(tmp_path):
     """The person chose Docker after it was started."""

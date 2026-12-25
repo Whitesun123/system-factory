@@ -59,6 +59,7 @@ held = [refused(lambda: open(secret)), refused(lambda: open(os.path.join(work, "
         alone(int(sys.argv[3])), locked_in(),
         refused(lambda: os.listdir(os.path.dirname(secret)))]
 import tempfile
+open(os.devnull).close()  # pytest cannot start without it
 with tempfile.TemporaryFile() as f: f.write(b"x")
 print("HELD" if all(held) else f"BROKEN {held}")
 """
