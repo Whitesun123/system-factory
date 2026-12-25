@@ -16,15 +16,16 @@
       "alias": "gemma-26b-reviewer",
       "model": "Gemma-4-26B-A4B-it-NVFP4-F8.basalt",
       "kv": "fp8",
-      "reasoning-effort": "none"
+      "reasoning-effort": "none",
+      "vram-reserve-mib": 1536
     },
     {
       "alias": "gemma-12b-reviewer",
       "model": "Gemma-4-12B-it-F8.basalt",
       "kv": "fp8",
       "reasoning-effort": "none",
-      "max-context": 20480,
-      "vram-reserve-mib": 512
+      "max-context": 16384,
+      "vram-reserve-mib": 256
     }
   ],
   "server": {

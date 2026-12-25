@@ -10,8 +10,12 @@ reviewer probes and checks) goes through `StepContext.run_python`, which delegat
                                                     all capabilities dropped, no-new-privileges, non-root user,
                                                     PID/memory/CPU limits, forced cleanup on timeout/cancel.
 
+    AppContainerBackend     isolation="appcontainer"  only in the desktop program on Windows, when the person chose it in
+                                                    Setup (see `appcontainer`): no network, no files but the worktree,
+                                                    limits as above. It shares the Windows kernel with everything else.
+
 Selection is per workflow (`options.execution`). A workflow with `require_isolation` never runs on the local
-backend: if Docker is unavailable it fails closed (see `resolve_backend`).
+backend: if the chosen protection is unavailable it fails closed (see `resolve_backend`).
 """
 from __future__ import annotations
 
@@ -31,13 +35,16 @@ from .sandbox import CommandResult, run_command, scrubbed_env
 SANDBOX_IMAGE = os.environ.get("SF_SANDBOX_IMAGE", "systemfactory-sandbox:1")
 
 
+ISOLATED = frozenset({"container", "appcontainer"})  # kinds of isolation in which untrusted code may run
+
+
 class IsolationUnavailable(Exception):
     """The workflow requires container isolation and no container backend is usable."""
 
 
 class ExecutionBackend(Protocol):
     name: str
-    isolation: str  # "process" | "container"
+    isolation: str  # "process" | "container" | "appcontainer"
 
     def available(self) -> tuple[bool, str]: ...
 
@@ -184,18 +191,23 @@ def make_backend(name: str, image: str | None = None) -> ExecutionBackend:
         return LocalExecutionBackend()
     if name == "docker":
         return DockerExecutionBackend(image or SANDBOX_IMAGE)
-    raise ValueError(f"unknown execution backend {name!r} (expected local or docker)")
+    if name == "appcontainer":
+        if image and image != SANDBOX_IMAGE:
+            raise IsolationUnavailable(f"this project needs its own Docker image ({image}); choose Docker in Setup")
+        from .appcontainer import AppContainerBackend
+        return AppContainerBackend()
+    raise ValueError(f"unknown execution backend {name!r} (expected local, docker or appcontainer)")
 
 
 def resolve_backend(name: str, require_isolation: bool, image: str | None = None) -> ExecutionBackend:
-    """Return the configured backend, or fail closed. Never falls back from container to process isolation."""
+    """Return the configured backend, or fail closed. Never falls back to another one."""
     backend = make_backend(name, image)
-    if require_isolation and backend.isolation != "container":
+    if require_isolation and backend.isolation not in ISOLATED:
         raise IsolationUnavailable(f"this workflow requires container isolation, but execution backend is "
                                    f"'{name}' (process-level only)")
     ok, why = backend.available()
     if not ok:
         if require_isolation:
-            raise IsolationUnavailable(f"container isolation required but unavailable: {why}")
+            raise IsolationUnavailable(f"{backend.isolation} isolation required but unavailable: {why}")
         raise IsolationUnavailable(f"execution backend '{name}' unavailable: {why}")
     return backend

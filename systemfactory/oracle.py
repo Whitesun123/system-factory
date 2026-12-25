@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import oracle_driver as driver
-from .execution import ExecutionBackend, IsolationUnavailable
+from .appcontainer import AppContainerBackend
+from .execution import ISOLATED, ExecutionBackend, IsolationUnavailable
 
 DRIVER = Path(driver.__file__).resolve()
 DRIVER_IN_CONTAINER = "/sf/oracle_driver.py"
@@ -33,15 +34,19 @@ class OracleResult:
 
 def run_oracle(code: str, worktree: Path, backend: ExecutionBackend, *, require_container: bool,
                timeout: float = 60.0, should_stop: Callable[[], None] | None = None) -> OracleResult:
-    if require_container and backend.isolation != "container":
+    if require_container and backend.isolation not in ISOLATED:
         raise IsolationUnavailable(f"oracle requires container isolation; backend '{backend.name}' provides "
                                    f"'{backend.isolation}'. Nothing was executed.")
     # The oracle travels in an environment variable, never in argv: /proc/<pid>/cmdline is world-readable inside the
     # container, while the driver's environment is not (it is non-dumpable) and it removes the variable before the
     # candidate process starts.
     image = _image(backend)  # the environment as it is when the run starts
-    res = backend.run_python(["-I", str(DRIVER)], workdir=Path(worktree), ro_dirs={DRIVER: DRIVER_IN_CONTAINER},
-                             timeout=timeout, should_stop=should_stop, env={driver.ORACLE_ENV: code})
+    if isinstance(backend, AppContainerBackend):  # there a child would have the driver's identity and could open its threads
+        res = backend.run_apart(["-I", str(DRIVER)], [str(DRIVER), "--child"], workdir=Path(worktree), ro_dirs={DRIVER: ""},
+                                timeout=timeout, should_stop=should_stop, env={driver.ORACLE_ENV: code})
+    else:
+        res = backend.run_python(["-I", str(DRIVER)], workdir=Path(worktree), ro_dirs={DRIVER: DRIVER_IN_CONTAINER},
+                                 timeout=timeout, should_stop=should_stop, env={driver.ORACLE_ENV: code})
     label = f"{backend.name} ({backend.isolation})"
     if res.timed_out:
         return OracleResult(None, f"oracle timed out after {timeout:g}s", label, res.exit_code, True, image)

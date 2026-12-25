@@ -64,6 +64,7 @@ class Settings:
     coder_max_turns: int = field(default_factory=lambda: int(os.environ.get("SF_CODER_MAX_TURNS", "6")))
     # Execution backend for target/model-generated code: "local" (process isolation) or "docker" (container).
     execution: str = field(default_factory=lambda: os.environ.get("SF_EXECUTION", "local"))
+    isolation: str = "docker"  # what locks in untrusted code when no configuration names it; the desktop program sets it
 
     def runtime_options(self, runtime: str) -> dict:
         """Workflow options that select a runtime; stored on the workflow so the run records its configuration."""

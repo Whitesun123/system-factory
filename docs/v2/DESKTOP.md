@@ -1,6 +1,6 @@
 # System Factory for Windows
 
-A window around the same dashboard and backend. It adds no functions of its own and changes none of the rules: model code still runs only in Docker, and a person still approves every result.
+A window around the same dashboard and backend. It adds no functions of its own and changes none of the rules: model code still runs only while it is locked in, and a person still approves every result.
 
 ## Install
 
@@ -9,15 +9,50 @@ A window around the same dashboard and backend. It adds no functions of its own 
 | Installer | `SystemFactory-<version>-setup.exe` | No, it installs for one user | `%LOCALAPPDATA%\SystemFactory\data`, or a folder you choose |
 | Portable | `SystemFactory-<version>-portable.zip` | No | `data` inside the unpacked folder |
 
-You need 64-bit Windows 10 (1809) or later and Git. Docker is needed as soon as a real model writes code. The WebView2 Runtime is part of Windows 11; if it is missing, the window says so and offers your browser instead.
+You need 64-bit Windows 10 (1809) or later and Git. Docker is [your choice](#protection). The WebView2 Runtime is part of Windows 11; if it is missing, the window says so and offers your browser instead.
 
-The first start asks for the data folder and shows what the computer still lacks. "Build sandbox image" is the only button there that uses the network: it runs `docker build`. Models and cloud providers are chosen on the Configuration page. API keys go into Windows Credential Manager, never into a file.
+The first start asks for the data folder and the protection, and shows what the computer still lacks. With Docker chosen, "Build sandbox image" is the only button there that uses the network: it runs `docker build`. Models and cloud providers are chosen on the Configuration page. API keys go into Windows Credential Manager, never into a file.
 
 **The files are not signed.** Windows SmartScreen will warn: choose More info, Run anyway. You can compare the file with `SHA256SUMS.txt`, or [build](#build) the same program from the source.
 
+## Protection
+
+Code written by a model runs on your computer when it is tested. Something has to lock it in. You choose what in File, Setup; the choice counts for workflows started afterwards. After a change to Docker, waiting workflows that began with the other protection stop and have to be started again.
+
+| | Built into Windows | Docker |
+|---|---|---|
+| Needs | Nothing | Docker Desktop running, and the sandbox image |
+| Use it for | Your own projects, and models you chose yourself | Projects or models you do not trust, and projects that need packages of their own |
+| The code cannot reach | Your files, the network, other programs, the clipboard | The same, and nothing of Windows |
+| The code can reach | Its copy of the project (read only), an empty temporary folder, Windows' own files and the names of installed programs | Its copy of the project (read only) and an empty temporary folder inside a small Linux system |
+| Limits | 512 MB of memory, 128 processes, about one processor, 64 MB of temporary files and at most 20,000 of them | The same, without the number of files |
+| Main risk | It shares Windows with everything else. Code that uses an unknown security hole in Windows could get out | It would have to break out of Linux and then out of Docker's virtual machine. Much harder, not impossible |
+
+- Neither replaces your decision. Read a change before you approve it: once you run it yourself, nothing locks it in.
+- New installations suggest the one built into Windows. A setup that used Docker stays with Docker until you change it.
+- If the chosen protection does not work, the workflow stops and says so. It never switches to the other one or runs without any.
+- A hidden check runs apart from the code it checks, under another identity.
+- Code that leaves files which cannot be removed ends the run, and nothing else runs until they are deleted. The message names the folder.
+- Every test run records which one was used. The page shows it with the workflow.
+- A web request cannot choose or change it. Evaluations, and System Factory run from its source, always use Docker.
+- The one built into Windows needs a data folder on a drive formatted with NTFS. It keeps a small Python of its own in `sandbox` in the data folder and tries the lock out before the first use after each start.
+
+Technically it is an [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) without any capability, in a job object with limits: [appcontainer.py](../../systemfactory/appcontainer.py), [winlock.py](../../systemfactory/winlock.py), and [the attacks it is tested with](../../tests/v2/test_appcontainer.py).
+
+## Local models
+
+In File, Setup you can choose `basalt.exe` and its configuration file. The program then starts Basalt when its window opens and stops it when the window closes. Leave both empty to start it yourself.
+
+- Basalt gets the address from the Configuration page, whatever its own file says. Only an address on this computer is used.
+- If Basalt already answers there, it is used and keeps running afterwards. If another program answers there, nothing is started.
+- The right end of the menu bar shows the state. Click it for the reason. Basalt's output is in `logs\basalt.log` in the data folder.
+- Basalt is not restarted when it ends by itself. Click the state in the menu bar to try again.
+- Two windows with different data folders share one Basalt. It stops with the window that started it.
+- Basalt and the models are not part of the program: [download links](../../models/README.md). Run Basalt once by hand after installing it, because the program does not let it download anything.
+
 ## What happens when it closes
 
-The window tells the backend to stop. A running step may finish for up to 30 seconds; its workflow returns to the queue and continues at the next start. After 45 seconds the window ends the backend and removes its containers. If the window itself crashes, Windows ends the backend and everything it started, and the next start removes containers that were left.
+The window tells the backend to stop. A running step may finish for up to 30 seconds; its workflow returns to the queue and continues at the next start. Basalt stops last. After 45 seconds the window ends the backend and removes its containers. If the window itself crashes, Windows ends the backend and everything it started, and the next start removes containers that were left.
 
 A model server that you started yourself keeps running, and may keep a model loaded for its idle time.
 
@@ -25,7 +60,7 @@ A model server that you started yourself keeps running, and may keep a model loa
 
 - **Update.** Close the window and run the new installer. It replaces the program folder and leaves the data alone. The program never looks for updates by itself; Help, New versions opens the release page. For the portable form, unpack the new zip and move `data` and `desktop.json` into it.
 - **Before a change of the database** the new version writes a checked copy into `backups` in the data folder: `systemfactory.v<number>.pre-migration.<time>-….db`.
-- **Go back.** Install the older version over the newer one. If the database had been changed, the older version refuses to open it and leaves it as it is. Close the window and restore the copy, in PowerShell:
+- **Go back.** Version 2.0.0b1 knows only Docker: choose Docker in Setup first. Then install the older version over the newer one. If the database had been changed, the older version refuses to open it and leaves it as it is. Close the window and restore the copy, in PowerShell:
 
   ```powershell
   cd "$env:LOCALAPPDATA\Programs\System Factory\app"
@@ -47,7 +82,7 @@ python desktop/rehearse.py --installer
 
 The build downloads Python, WebView2 and Inno Setup from NuGet into `build/cache` and checks them against hashes in [build.py](../../desktop/build.py). The Python packages are pinned by hash in [requirements.lock](../../desktop/requirements.lock). The window is compiled with the C# compiler that is part of Windows. Nothing is installed on the building computer.
 
-The rehearsal opens the real program and checks the start, a simulated workflow, closing, a crash of the backend, a killed window, a portable copy that moves, and install, update and uninstall. It loads no model and asks no provider.
+The rehearsal opens the real program and checks the start, a simulated workflow, a workflow locked in by Windows without Docker, a data folder that keeps its Docker choice, closing, a crash of the backend, a killed window, a portable copy that moves, and install, update and uninstall. It loads no model and asks no provider.
 
 A release is built from a clean, pushed commit; `app/BUILD.json` names it, and so does the evidence of every workflow.
 

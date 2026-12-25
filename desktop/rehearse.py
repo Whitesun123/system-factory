@@ -11,6 +11,7 @@ import ctypes
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -104,6 +105,58 @@ def windows(pid: int) -> list[int]:
     return found
 
 
+WM_SETTEXT, WM_GETTEXT, BM_CLICK = 0x000C, 0x000D, 0x00F5
+
+
+def parts(window: int) -> dict[str, int]:
+    """The visible fields and buttons of a window by their text."""
+    found: dict[str, int] = {}
+    send = ctypes.windll.user32.SendMessageW
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(part: int, _: int) -> bool:
+        text = ctypes.create_unicode_buffer(2000)
+        send(wintypes.HWND(part), WM_GETTEXT, 2000, text)
+        if text.value and ctypes.windll.user32.IsWindowVisible(wintypes.HWND(part)):
+            found.setdefault(text.value, part)
+        return True
+    ctypes.windll.user32.EnumChildWindows(wintypes.HWND(window), each, 0)
+    return found
+
+
+def a_folder_that_has_docker(folder: Path, to: Path) -> None:
+    """A new copy is pointed at data whose stored protection is Docker. It must not become the weaker one by itself."""
+    copy, data = to / "System Factory", to / "old data"
+    shutil.copytree(folder, copy)
+    (copy / "portable.txt").write_text("", encoding="utf-8")
+    data.mkdir()
+    stored = data / "system-factory.json"
+    shutil.copyfile(folder / "app/models/system-factory.managed.json", stored)
+    before = stored.read_bytes()
+    user = ctypes.windll.user32
+    program = Program(copy, data, given=False)
+
+    def shown(text: str, whole: bool = False) -> int | None:
+        return next((p[t] for w in windows(program.process.pid) for p in [parts(w)] for t in p if t == text or not whole and t.startswith(text)),
+                    None)
+
+    def usable(text: str) -> int | None:
+        part = shown(text, whole=True)
+        return part if part and user.IsWindowEnabled(wintypes.HWND(part)) else None
+    until(30, lambda: usable("Start"))  # the button for the image is there only while Docker is chosen
+    check("a new setup suggests the protection built into Windows", not shown("Build sandbox image"))
+    field = shown(str(copy / "data"))
+    user.SendMessageW(wintypes.HWND(field or 0), WM_SETTEXT, 0, ctypes.c_wchar_p(str(data)))
+    user.PostMessageW(wintypes.HWND(usable("Start") or 0), BM_CLICK, 0, 0)
+    told = until(30, lambda: shown("This data folder already uses"))
+    check("data that used Docker stays with Docker, and the person is told", bool(told) and bool(shown("Build sandbox image"))
+          and stored.read_bytes() == before and not (copy / "desktop.json").exists())
+    user.PostMessageW(wintypes.HWND(usable("OK") or 0), BM_CLICK, 0, 0)
+    until(10, lambda: usable("Start"))
+    check("cancelling stores nothing", program.close() and stored.read_bytes() == before and not (copy / "desktop.json").exists()
+          and not (copy / "data").exists() and program.nothing_left())
+
+
 def processes() -> list[dict[str, Any]]:
     script = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe' or Name='System Factory.exe' or Name='msedgewebview2.exe' "
               "or Name='git.exe'\" | Select-Object Name,ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress")
@@ -126,6 +179,13 @@ def kill(pid: int) -> None:
 def backend(program: Program) -> int:
     return next(int(p["ProcessId"]) for p in processes() if p["Name"] == "python.exe" and "desktop serve" in (p["CommandLine"] or "")
                 and (p["ExecutablePath"] or "").lower().startswith(str(program.folder).lower() + "\\"))
+
+
+def health(port: int) -> bool:
+    try:
+        return bool(ask(f"http://127.0.0.1:{port}/health")["service"] == "basalt")
+    except OSError:
+        return False
 
 
 # ---- what is rehearsed
@@ -219,6 +279,70 @@ def a_missing_drive(folder: Path, to: Path) -> None:
     check("and the window closes", program.close() and program.nothing_left())
 
 
+def a_model_server(folder: Path, to: Path) -> None:
+    """A stand-in for Basalt: the Python inside runs a file named `serve`. No model is involved."""
+    copy = to / "System Factory"
+    shutil.copytree(folder, copy)
+    (copy / "portable.txt").write_text("", encoding="utf-8")
+    models, data = to / "models", copy / "data"
+    models.mkdir()
+    data.mkdir()
+    shutil.copy(ROOT / "tests/v2/basalt_double.py", models / "serve")
+    (models / "basalt.json").write_text("{}", encoding="utf-8")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = int(s.getsockname()[1])
+    template = (ROOT / "models/system-factory.managed.json").read_text(encoding="utf-8")
+    (data / "system-factory.json").write_text(template.replace("127.0.0.1:8080", f"127.0.0.1:{port}"), encoding="utf-8")
+    (copy / "desktop.json").write_text(json.dumps({"data": "data", "basalt": "runtime\\python.exe",
+                                                   "basalt_config": str(models / "basalt.json")}), encoding="utf-8")
+    program = Program(copy, data, given=False)
+    program.ready()
+    check("the model server starts with the window", bool(until(20, lambda: health(port))))
+    check("and stops with it", program.close() and not health(port) and program.nothing_left())
+    program = Program(copy, data, given=False)
+    program.ready()
+    until(20, lambda: health(port))
+    kill(program.process.pid)
+    check("it also ends when the window is killed", program.nothing_left() and not health(port))
+    own = subprocess.Popen([sys.executable, "serve", "--config", "basalt.json", "--host", "127.0.0.1", "--port", str(port)], cwd=models)
+    try:
+        until(20, lambda: health(port))
+        program = Program(copy, data, given=False)
+        program.ready()
+        found = until(20, lambda: program.said("basalt"))
+        closed = program.close()
+        check("one that was already running is used and left alone",
+              bool(found) and found["state"] == "elsewhere" and closed and health(port))
+    finally:
+        own.kill()
+
+
+def without_docker(folder: Path, data: Path) -> None:
+    """A task whose code counts as untrusted, on a computer where Docker cannot be found."""
+    env = {**os.environ, "SF_DATA_DIR": str(data), "SF_DOCKER": "no-docker-here"}
+    chosen = subprocess.run([str(folder / "runtime/python.exe"), "-B", "-s", "-m", "systemfactory", "desktop", "protect", "appcontainer"],
+                            cwd=folder / "app", env=env, capture_output=True, text=True)
+    check(f"the protection built into Windows can be chosen {chosen.stdout.strip()}", chosen.returncode == 0)
+    os.environ["SF_DOCKER"] = "no-docker-here"
+    try:
+        program = Program(folder, data)
+        base = program.ready()
+        body = ("A shift that starts exactly when the other one ends is reported as an overlap. Shifts that merely touch do not overlap, "
+                "so this is wrong.\n\n```python\n>>> from timesheet.shifts import overlaps\n>>> overlaps((700, 900), (480, 700))\nFalse\n```\n")
+        made = ask(f"{base}/api/v2/runs", {"mode": "simulated", "project": "timesheet", "title": "Shifts that touch", "body": body})
+
+        def state() -> str:
+            return next(str(r["state"]) for r in ask(f"{base}/api/v2/runs") if r["id"] == made["id"])
+        until(RUN_SECONDS, lambda: state() not in ("queued", "running"))
+        record = json.dumps(ask(f"{base}/api/workflows/{made['id']}"))
+        check(f"without Docker an untrusted task runs locked in by Windows ({state()})",
+              state() == "awaiting_approval" and "windows-appcontainer:python-" in record and "local (process)" not in record)
+        check("and the window closes", program.close() and program.nothing_left())
+    finally:
+        del os.environ["SF_DOCKER"]
+
+
 def movable(folder: Path, to: Path) -> bool:
     try:
         folder.rename(to)
@@ -267,6 +391,9 @@ def main() -> None:
         an_ordinary_day(folder, place / "day")
         a_killed_window(folder, place / "killed")
         a_missing_drive(folder, place / "missing")
+        a_model_server(folder, place / "server")
+        without_docker(folder, place / "windows" / "data")
+        a_folder_that_has_docker(folder, place / "setup")
         a_portable_copy(next(OUT.glob("*-portable.zip")), place / "portable")
         if args.installer:
             an_installation(next(OUT.glob("*-rehearsal.exe")), place / "installed")

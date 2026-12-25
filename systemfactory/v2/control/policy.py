@@ -11,7 +11,8 @@ Rules (see docs/v2/DECISIONS.md D03, D04 and D14):
   so a requested real reviewer is never replaced by a simulation.
 - Execution is untrusted unless every executed input is a known fixture: a built-in sample on the managed demo
   repository with no model output, or an explicit declaration by a Python caller. Untrusted execution requires the
-  Docker backend with isolation; an override that contradicts this is an error, never a downgrade.
+  Docker backend with isolation, or the one built into Windows where the person chose it for the desktop program (D110).
+  A request cannot choose it, and an override that contradicts this is an error, never a downgrade.
 - The Python-only declaration is the caller's statement that every executed input is a fixture. It is refused when
   any role is a real model (M1.6): model-generated code, checks and probes always run in the container, whoever
   submits the workflow. Test doubles for model roles therefore run in Docker too.
@@ -26,6 +27,7 @@ from urllib.parse import urlsplit
 POLICY_VERSION = 1
 
 Trust = Literal["trusted-fixture", "untrusted"]
+Backend = Literal["local", "docker", "appcontainer"]
 RoleExecution = Literal["simulated", "real-local", "real-cloud", "real-external"]
 ROLE_EXECUTIONS: frozenset[str] = frozenset(get_args(RoleExecution))
 
@@ -34,7 +36,8 @@ REAL_CODERS: Mapping[str, RoleExecution] = {"ollama": "real-local", "model": "re
 RUNTIME_MODE: Mapping[str, Literal["simulated", "real"]] = {"simulated": "simulated", "ollama": "real", "v2": "real"}
 # adapters that read their target from a stored v2 configuration exist only in the runtime that has one
 CONFIGURED_ADAPTERS = frozenset({"model", "reviewer-a", "reviewer-b"})
-BACKENDS = frozenset({"local", "docker"})
+ISOLATED_BACKENDS = frozenset({"docker", "appcontainer"})
+BACKENDS = ISOLATED_BACKENDS | {"local"}
 MODEL_KEYS = frozenset({"coder", "reviewer_a", "reviewer_b"})
 REVIEWER_MODEL_KEY = {"ollama-a": "reviewer_a", "ollama-b": "reviewer_b",
                       "reviewer-a": "reviewer_a", "reviewer-b": "reviewer_b"}
@@ -70,7 +73,7 @@ class EffectivePolicy:
     reviewer_top_up: bool
     trust: Trust
     trust_basis: str
-    backend: Literal["local", "docker"]
+    backend: Backend
     require_isolation: bool
     labels: tuple[str, ...]
     config_sha256: str | None = None  # the v2 configuration the workflow is bound to
@@ -105,6 +108,7 @@ class Request:
     min_reviewers: int
     builtin_fixture: bool
     declared_trust: str | None = None
+    isolation: str = "docker"  # the host's choice for untrusted code
     cloud_roles: frozenset[str] = frozenset()  # by the configuration: these model roles are asked in the cloud
     inactive: tuple[str, ...] = ()  # configured features this release does not act on, and models that propose: labels
 
@@ -124,7 +128,7 @@ def resolve(request: Request, classify_reviewer: Callable[[str], str | None]) ->
     coder, reviewers = _located(coder, request.cloud_roles), tuple(_located(r, request.cloud_roles) for r in reviewers)
     real_roles = [r.adapter for r in (coder, *reviewers) if r.execution != "simulated"]
     trust, basis = _trust(request, real_roles)
-    backend, isolation = _execution(trust, req, request.defaults, request.host_execution)
+    backend, isolation = _execution(trust, req, request.defaults, request.host_execution, request.isolation)
     executions = {r.execution == "simulated" for r in (coder, *reviewers)}
     effective_mode: Literal["simulated", "real", "mixed"] = (
         "mixed" if len(executions) > 1 else ("simulated" if executions == {True} else "real"))
@@ -286,19 +290,24 @@ def _trust(request: Request, real_roles: list[str]) -> tuple[Trust, str]:
 
 
 def _execution(trust: Trust, req: Mapping[str, Any], defaults: Mapping[str, Any],
-               host_execution: str) -> tuple[Literal["local", "docker"], bool]:
+               host_execution: str, host_isolation: str) -> tuple[Backend, bool]:
     asked_backend, asked_isolation = req.get("execution"), req.get("require_isolation")
+    if asked_backend == "appcontainer" and host_isolation != "appcontainer":
+        raise PolicyError("the protection built into Windows is chosen in the setup window, not by a request")
     if trust == "untrusted":
         if asked_backend == "local" or asked_isolation is False:
             raise PolicyError("untrusted execution requires the docker backend with isolation; a local or "
                               "unisolated override is refused (declare a trusted fixture only for test doubles)")
-        return "docker", True
+        chosen = asked_backend or host_isolation
+        if chosen not in ISOLATED_BACKENDS:
+            raise PolicyError(f"untrusted code cannot run on {chosen!r}")
+        return chosen, True  # type: ignore[return-value]
     backend = asked_backend or defaults.get("execution") or host_execution
     if backend not in BACKENDS:
         raise PolicyError(f"unknown execution backend {backend!r} (expected local or docker)")
     isolation = asked_isolation if asked_isolation is not None else bool(defaults.get("require_isolation", False))
-    if isolation and backend != "docker":
-        raise PolicyError("require_isolation needs the docker backend")
+    if isolation and backend not in ISOLATED_BACKENDS:
+        raise PolicyError("require_isolation needs the docker backend, or the one built into Windows")
     return backend, isolation  # type: ignore[return-value]
 
 

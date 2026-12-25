@@ -60,10 +60,11 @@ def test_a_check_that_hangs_is_a_failed_check(monkeypatch):
 
 
 # ---- the server under a window
-def begin(data: Path, *, say: str | None = "start\n") -> subprocess.Popen[str]:
+def begin(data: Path, *, say: str | None = "start\n", extra: dict[str, str] | None = None) -> subprocess.Popen[str]:
     p = subprocess.Popen([sys.executable, "-B", "-m", "systemfactory", "desktop", "serve"], cwd=ROOT, text=True,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
-                         env={**os.environ, "SF_DATA_DIR": str(data)})
+                         env={**{k: v for k, v in os.environ.items() if not k.startswith("SF_BASALT")}, "SF_DATA_DIR": str(data),
+                              **(extra or {})})
     if say is not None:
         assert p.stdin is not None
         p.stdin.write(say)

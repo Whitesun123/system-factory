@@ -108,33 +108,69 @@ namespace SystemFactory.Desktop
         {
             get
             {
-                if (givenData != null) return givenData;
-                if (!File.Exists(settingsFile)) return null;
-                try
-                {
-                    object value;
-                    if (!Json.Read(File.ReadAllText(settingsFile, Encoding.UTF8)).TryGetValue("data", out value)) return null;
-                    // relative in the portable form, whose drive letter changes
-                    return Path.GetFullPath(Path.Combine(Home, Convert.ToString(value)));
-                }
-                catch (ArgumentException) { return null; } // unreadable: ask again, the data itself is untouched
+                return givenData ?? Stored("data");
             }
         }
 
-        public void SaveDataFolder(string folder)
+        /// <summary>Basalt and its configuration, which start and stop with this window, or null.</summary>
+        public string Basalt { get { return Given ? null : Stored("basalt"); } }
+        public string BasaltConfig { get { return Given ? null : Stored("basalt_config"); } }
+
+        private string Stored(string key)
         {
-            string kept = folder;
-            if (Portable && folder.StartsWith(Home + "\\", StringComparison.OrdinalIgnoreCase))
-                kept = folder.Substring(Home.Length + 1);
+            if (!File.Exists(settingsFile)) return null;
+            try
+            {
+                string value = Json.Text(Json.Read(File.ReadAllText(settingsFile, Encoding.UTF8)), key);
+                // relative in the portable form, whose drive letter changes
+                if (value == "") return null;
+                if (value[0] == '\\' && !value.StartsWith("\\\\")) value = Path.GetPathRoot(Home).TrimEnd('\\') + value;
+                return Path.GetFullPath(Path.Combine(Home, value));
+            }
+            catch (ArgumentException) { return null; } // unreadable: ask again, the data itself is untouched
+        }
+
+        private string Kept(string path)
+        {
+            string drive = Path.GetPathRoot(Home).TrimEnd('\\');
+            if (!Portable) return path;
+            if (path.StartsWith(Home + "\\", StringComparison.OrdinalIgnoreCase)) return path.Substring(Home.Length + 1);
+            // beside the portable folder, on the same drive: kept without the letter
+            return path.StartsWith(drive + "\\", StringComparison.OrdinalIgnoreCase) ? path.Substring(drive.Length) : path;
+        }
+
+        /// <summary>`basalt` and `basaltConfig` are both empty when Basalt is not to be started.</summary>
+        public void Save(string folder, string basalt, string basaltConfig)
+        {
             Directory.CreateDirectory(Home);
             string temporary = settingsFile + ".tmp";
-            File.WriteAllText(temporary, Json.Write(new Dictionary<string, object> { { "data", kept } }), new UTF8Encoding(false));
+            var kept = new Dictionary<string, object> { { "data", Kept(folder) } };
+            if (basalt != "")
+            {
+                kept["basalt"] = Kept(basalt);
+                kept["basalt_config"] = Kept(basaltConfig);
+            }
+            File.WriteAllText(temporary, Json.Write(kept), new UTF8Encoding(false));
             if (File.Exists(settingsFile)) File.Replace(temporary, settingsFile, null);
             else File.Move(temporary, settingsFile);
         }
 
+        /// <summary>The full path of a chosen file, "" for none, or an explanation why it cannot be used.</summary>
+        public static string AcceptFile(string choice, string extension, string what)
+        {
+            string path = choice.Trim().Trim('"');
+            if (path == "") return "";
+            path = Path.GetFullPath(path);
+            if (!path.EndsWith(extension, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+                throw new ArgumentException(what + " must be an existing " + extension + " file:\n\n" + path);
+            return path;
+        }
+
         /// <summary>The folder that will really be used for a choice, or an explanation why it cannot be.</summary>
-        public string Accept(string choice)
+        public string Accept(string choice) { return Prepare(Resolve(choice)); }
+
+        /// <summary>The folder that is meant. Makes nothing.</summary>
+        public string Resolve(string choice)
         {
             string folder = Path.GetFullPath(choice.Trim()).TrimEnd('\\');
             if (folder.StartsWith("\\\\") || new DriveInfo(Path.GetPathRoot(folder)).DriveType == DriveType.Network) throw new ArgumentException("Choose a folder on this computer: the database does not work reliably on a network drive.");
@@ -145,6 +181,12 @@ namespace SystemFactory.Desktop
             bool inProgram = (folder + "\\").StartsWith(App + "\\", StringComparison.OrdinalIgnoreCase);
             if (inProgram && !(Portable && !folder.Equals(App, StringComparison.OrdinalIgnoreCase)))
                 throw new ArgumentException("Choose a folder outside the program folder: it is replaced by updates.");
+            return folder;
+        }
+
+        /// <summary>Makes the folder and proves that it can be written to.</summary>
+        public static string Prepare(string folder)
+        {
             Directory.CreateDirectory(folder);
             string probe = Path.Combine(folder, ".write-test-" + Guid.NewGuid().ToString("N"));
             File.WriteAllText(probe, "");

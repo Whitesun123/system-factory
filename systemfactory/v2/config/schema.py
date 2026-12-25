@@ -224,7 +224,7 @@ class WorkflowConfig(SettingsModel):
     schema_version: Literal[2]
     mode: Literal["simulated", "real"]
     profile: Profile = "balanced"
-    execution: Literal["docker"] = "docker"
+    execution: Literal["docker", "appcontainer"] = "docker"  # how model-written code is locked in
     providers: tuple[Provider, ...] = ()
     assignments: tuple[Assignment, ...] = ()
     models: tuple[Target, ...] = ()  # may be chosen for a role, but no role uses them now

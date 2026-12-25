@@ -37,6 +37,7 @@ def run_tasks(data_dir: Path, suite: Suite, *, config: WorkflowConfig | None = N
               say: Callable[[str], None] = lambda _: None) -> Run:
     if config is not None:
         check_allowed(config, real)
+        config = config.model_copy(update={"execution": "docker"}) if config.execution != "docker" else config  # comparable
     chosen, backend = suite.pick(cases), resolve_backend("docker", require_isolation=True)
     execution: Execution = "real-local" if config else "simulated"
     plan = [Planned(c.id, WORKFLOW, r) for r in range(1, repetitions + 1) for c in chosen]

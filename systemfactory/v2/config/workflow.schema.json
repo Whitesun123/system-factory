@@ -681,8 +681,11 @@
       "$ref": "#/$defs/DataPolicy"
     },
     "execution": {
-      "const": "docker",
       "default": "docker",
+      "enum": [
+        "docker",
+        "appcontainer"
+      ],
       "title": "Execution",
       "type": "string"
     },

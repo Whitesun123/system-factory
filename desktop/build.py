@@ -110,6 +110,9 @@ def runtime(package: Path, to: Path) -> None:
 
 def code(to: Path) -> None:
     """The tracked files, the built dashboard, and which revision they are."""
+    forgotten = output("git", "ls-files", "--others", "--exclude-standard", "--", *CODE, "dashboard").strip()
+    if forgotten:
+        sys.exit(f"Git does not know these files, so they would be missing from the program (git add):\n{forgotten}")
     names = output("git", "ls-files", "-z", "--", *CODE).split("\0")
     for name in filter(None, names):
         target = to / name

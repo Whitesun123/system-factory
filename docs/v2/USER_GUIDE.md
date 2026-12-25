@@ -5,7 +5,7 @@ System Factory takes a small Python problem, lets a model write the fix, lets tw
 ## 1. Install what it needs
 
 1. **Git** ([download](https://git-scm.com/downloads/win)). Always needed.
-2. **Docker Desktop** ([download](https://docs.docker.com/desktop/setup/install/windows-install/)). Needed as soon as real models write code: their code runs only inside a container. Start it before System Factory.
+2. **Docker Desktop** ([download](https://docs.docker.com/desktop/setup/install/windows-install/)). The Windows app does not need it, but can use it as the stronger protection. From source it is needed as soon as real models write code: that code runs only inside a container. Start Docker before System Factory.
 3. **System Factory**, in one of two ways:
    - **Windows app.** Download the installer or the portable zip from the [releases](https://github.com/Whitesun123/system-factory/releases). The files are not signed, so Windows may say "Windows protected your PC". Compare the file with `SHA256SUMS.txt` if you like, then choose More info, Run anyway. Or build the same app yourself: [desktop guide](DESKTOP.md#build).
    - **From source.** Python 3.11 or later and Node.js:
@@ -19,7 +19,11 @@ System Factory takes a small Python problem, lets a model write the fix, lets tw
      ```
 
      Then open http://127.0.0.1:8765/app/.
-4. **The sandbox image.** In the app: File, Setup, Build sandbox image. From source: `scripts/build_sandbox_image.ps1`.
+4. **The protection.** Code written by a model is always locked in while it is tested. In the app, File, Setup offers two ways:
+   - **Built into Windows:** nothing to install. For your own projects and for models you chose yourself. It shares Windows with everything else, so a security hole in Windows could let code out.
+   - **Docker:** stronger, a separate Linux system. For projects or models you do not trust. Docker Desktop must be running; press Build sandbox image once.
+
+   The [desktop guide](DESKTOP.md#protection) compares them. From source it is always Docker: run `scripts/build_sandbox_image.ps1` once.
 
 ## 2. Try it without a model
 
@@ -38,11 +42,13 @@ Choose one or mix both. You need one coder and two reviewers.
 
 1. Get [Basalt](https://github.com/jesdga95/basalt) 0.10.0 and an NVIDIA card with 16 GB of memory.
 2. Download the three model files listed in [models/README.md](../../models/README.md) into one folder, together with `basalt_config.managed.json` from this repository.
-3. Start the server and leave its window open:
+3. Let System Factory know where both are:
+   - **Windows app:** File, Setup. Choose `basalt.exe` (in Basalt's `bin` folder) and `basalt_config.managed.json`. Basalt then starts and stops together with the window. The right end of the menu bar says whether it runs; click it for details.
+   - **From source:** start the server yourself and leave its window open:
 
-   ```powershell
-   basalt serve --config <folder>\basalt_config.managed.json
-   ```
+     ```powershell
+     basalt serve --config <folder>\basalt_config.managed.json
+     ```
 4. In System Factory, open **Models**. The three models appear, and System Factory loads and unloads them by itself, one at a time.
 
 ### Cloud models: paid, and your source code goes to the provider
@@ -101,7 +107,7 @@ git apply "$env:TEMP\change.patch"
 
 Then run your own tests and commit. `--check` changes nothing; it says whether the patch fits.
 
-If a workflow is **blocked** or **failed**, it says why. Usual reasons: the example already passes, the example has a mistake, Docker is not running, or the models did not find a solution. Correct the description and start again. A blocked workflow is a safe result: nothing wrong was offered to you.
+If a workflow is **blocked** or **failed**, it says why. Usual reasons: the example already passes, the example has a mistake, Docker was chosen and is not running, or the models did not find a solution. Correct the description and start again. A blocked workflow is a safe result: nothing wrong was offered to you.
 
 ## 7. Use your own project
 
@@ -124,11 +130,11 @@ There is no button for this yet. A project is registered in the code, so you nee
 
 Every workflow starts from this commit. To continue from an approved change, copy the new state into the template and repeat steps 3 and 4. `--force` replaces the repository in the data folder, so first take over the changes you want to keep.
 
-Packages of your own need a sandbox image of your own: the `image` field in the same file.
+Packages of your own need Docker and a sandbox image of your own: the `image` field in the same file.
 
 ## 8. Everyday habits
 
-- **Start:** Docker, then the model server, then System Factory.
+- **Start:** System Factory; if you chose Docker, start Docker first. Without the Windows app, start the model server before it.
 - **Before closing**, nothing is needed. A running workflow continues at the next start.
 - **Look back:** the timeline and the replay show what each model did. **Evaluations** shows measured runs.
 - **Keep the data folder.** It holds the database, the repositories and your settings.

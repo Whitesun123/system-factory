@@ -12,7 +12,7 @@ from .ledger import overruns
 from .redaction import redact
 from .sandbox import Cancelled, CommandResult, Git, StepTimeout, Workspace
 from .store import Store
-from .v2.control.policy import REAL_CODERS, REVIEWER_MODEL_KEY
+from .v2.control.policy import ISOLATED_BACKENDS, REAL_CODERS, REVIEWER_MODEL_KEY
 from .v2.resources.model_activity import ModelActivity
 
 
@@ -221,18 +221,23 @@ class StepContext:
         if self._backend is None:
             opts = self.wf["options"]
             name = opts.get("execution") or self.settings.execution
+            if name == "appcontainer" and self.settings.isolation == "docker":  # the person chose the stronger one since
+                raise BlockedError("this workflow was started with the protection built into Windows, and Docker is chosen now. "
+                                   "Nothing was executed; start it again as a new workflow.")
             recorded = opts.get("require_isolation")
             # a v1 row never recorded the flag: on the container backend its untrusted input is run with isolation
             # required (fail closed, D36). A row that recorded False explicitly stays blocked (D24).
             require = bool(recorded) if recorded is not None else (executes_untrusted(opts) and name == "docker")
-            if executes_untrusted(opts) and (name != "docker" or not require):
+            if executes_untrusted(opts) and (name not in ISOLATED_BACKENDS or not require):
                 raise BlockedError(f"this workflow executes untrusted inputs but execution is '{name}' "
                                    f"(isolation required: {require}). Nothing was executed.")
             try:
                 self._backend = resolve_backend(name, require, self.project.get("image"))
             except IsolationUnavailable as e:
-                raise BlockedError(f"{e}. Nothing was executed; start Docker / build the sandbox image, or "
-                                   "explicitly choose the local backend for trusted code.") from e
+                raise BlockedError(f"{e}. Nothing was executed; " + (
+                                       "open File, Setup to check the protection." if name == "appcontainer" else
+                                       "start Docker / build the sandbox image, or explicitly choose the local backend for "
+                                       "trusted code.")) from e
         return self._backend
 
     def run_python(self, *args: str, timeout: float | None = None) -> CommandResult:

@@ -22,11 +22,12 @@ namespace SystemFactory.Desktop
         private readonly Button again = new Button();
         private readonly Button browser = new Button();
         private readonly TableLayoutPanel notice = new TableLayoutPanel();
+        private readonly ToolStripMenuItem basalt = new ToolStripMenuItem { Alignment = ToolStripItemAlignment.Right, Visible = false };
         private WebView2 view;
         private Backend backend;
         private Uri home;
         private Task stopped = Task.FromResult(0); // the last backend, until it has ended
-        private bool restarting, closing, closed;
+        private bool restarting, closing, closed, protectionChanged;
 
         public MainWindow(Places places, EventWaitHandle raise)
         {
@@ -87,7 +88,9 @@ namespace SystemFactory.Desktop
                                 places.DataFolder, "About", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             var menu = new MenuStrip { BackColor = Ground, Renderer = new ToolStripProfessionalRenderer(new Dark()) };
-            menu.Items.AddRange(new ToolStripItem[] { file, help });
+            basalt.Click += delegate { AboutBasalt(); };
+            menu.ShowItemToolTips = true;
+            menu.Items.AddRange(new ToolStripItem[] { file, help, basalt });
             foreach (ToolStripMenuItem top in menu.Items)
             {
                 top.ForeColor = Ink;
@@ -142,12 +145,31 @@ namespace SystemFactory.Desktop
                 return;
             }
             Say("Starting…", false);
+            basalt.Visible = false;
             var mine = new Backend(places);
             backend = mine;
             mine.Ready += delegate(string url) { OnWindow(delegate { if (backend == mine) Show_(url); }); };
             mine.Failed += delegate(string kind, string reason) { OnWindow(delegate { if (backend == mine) Problem(kind, reason); }); };
+            mine.Basalt += delegate(string state, string detail) { OnWindow(delegate { if (backend == mine) ShowBasalt(state, detail); }); };
             try { mine.Start(); }
             catch (Exception e) { Problem("start", e.Message); }
+        }
+
+        /// <summary>What the backend said about the local model server, at the right end of the menu.</summary>
+        private void ShowBasalt(string state, string detail)
+        {
+            basalt.Text = state == "starting" ? "Basalt: starting…" : state == "running" ? "Basalt: running"
+                        : state == "elsewhere" ? "Basalt: running, not started here" : state == "late" ? "Basalt: no answer yet" : "Basalt: not running";
+            basalt.ToolTipText = detail;
+            basalt.Tag = state;
+            basalt.Visible = true;
+        }
+
+        private void AboutBasalt()
+        {
+            if ((string)basalt.Tag != "failed") MessageBox.Show(this, basalt.ToolTipText, "Basalt", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else if (MessageBox.Show(this, basalt.ToolTipText + "\n\nTry to start it again?", "Basalt", MessageBoxButtons.YesNo,
+                                     MessageBoxIcon.Warning) == DialogResult.Yes && backend != null) backend.StartBasalt();
         }
 
         private async void Restart()
@@ -181,14 +203,24 @@ namespace SystemFactory.Desktop
 
         private bool AskSetup()
         {
-            using (var setup = new SetupWindow(places)) return setup.ShowDialog(this) == DialogResult.OK;
+            using (var setup = new SetupWindow(places))
+            {
+                bool accepted = setup.ShowDialog(this) == DialogResult.OK;
+                protectionChanged = accepted && setup.ProtectionChanged;
+                return accepted;
+            }
         }
 
         private void Setup()
         {
             if (closing) return;
-            string before = places.DataFolder;
-            if (AskSetup() && !string.Equals(before, places.DataFolder, StringComparison.OrdinalIgnoreCase)) Restart();
+            string before = Choices();
+            if (AskSetup() && (protectionChanged || !string.Equals(before, Choices(), StringComparison.OrdinalIgnoreCase))) Restart();
+        }
+
+        private string Choices()
+        {
+            return places.DataFolder + "\n" + places.Basalt + "\n" + places.BasaltConfig;
         }
 
         private void Problem(string kind, string reason)
@@ -200,6 +232,7 @@ namespace SystemFactory.Desktop
             else if (kind == "configuration")
                 advice = "Correct the file " + Path.Combine(places.DataFolder, "system-factory.json") +
                          ". Earlier versions of it are in the configurations folder beside it.";
+            basalt.Visible = false; // it ends with the backend
             Say(reason + "\n\n" + advice + "\n\nMore is in the log: File, Open log.", true);
         }
 

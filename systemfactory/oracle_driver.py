@@ -273,7 +273,27 @@ def _non_dumpable() -> None:
         print("SF-ORACLE: warning: could not mark the driver non-dumpable", flush=True)
 
 
-def main(oracle: str) -> int:
+class Partner:
+    """The candidate process when the host started it, under another identity: only its two pipes are known here.
+    A process that can start nothing under another identity could not keep the oracle from its own child."""
+
+    def __init__(self, handle: int):
+        import msvcrt
+        import os
+        self.stdin = os.fdopen(msvcrt.open_osfhandle(handle, 0), "wb")  # type: ignore[attr-defined, unused-ignore]
+        self.stdout = os.fdopen(os.dup(0), "rb")
+
+    def poll(self) -> None:
+        return None
+
+    def wait(self, timeout: float) -> None:
+        return None
+
+    def kill(self) -> None:
+        return None  # the host ends it together with this process
+
+
+def main(oracle: str, channel_handle: str | None = None) -> int:
     _clean_path()
     import json  # noqa: F401  loaded before the proxies exist, like everything the driver itself needs
     import os
@@ -281,7 +301,7 @@ def main(oracle: str) -> int:
     import traceback
     _non_dumpable()
     worktree = os.getcwd()
-    child = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--child"], cwd=worktree,
+    child = Partner(int(channel_handle)) if channel_handle else subprocess.Popen([sys.executable, os.path.abspath(__file__), "--child"], cwd=worktree,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     channel = Channel(child)
     _install_proxies(channel, worktree)
@@ -372,6 +392,7 @@ if __name__ == "__main__":
         sys.exit(child_main())
     import os as _os
     _oracle = _os.environ.pop(ORACLE_ENV, None)  # gone before the candidate process inherits the environment
+    _channel = _os.environ.pop("SF_CHANNEL", None)
     if len(sys.argv) != 1 or _oracle is None:
         sys.exit(EXIT_INCONCLUSIVE)
-    sys.exit(main(_oracle))
+    sys.exit(main(_oracle, _channel))

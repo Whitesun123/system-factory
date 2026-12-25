@@ -122,3 +122,5 @@ This label refers to the final pass after M2.1 remediation. The original milesto
 - [x] M9.3 First-run setup: check Git and Docker, choose the data folder, configure providers, keep credentials out of files.
 - [x] M9.4 Updates and code signing: strategy, key custody, rollback to the previous version, database backup before a migration.
   - Done: strategy, rollback, the copy before a migration, and a build that can sign (D107, D108, [guide](docs/v2/DESKTOP.md)). The owner decided not to sign.
+- [x] M9.5 Start and stop Basalt with the desktop program (D109).
+- [x] M9.6 Offer a protection built into Windows beside Docker in the desktop program, chosen and explained in Setup (D110).

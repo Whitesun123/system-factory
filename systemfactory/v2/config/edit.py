@@ -307,6 +307,18 @@ class ConfigStore:
             return edited
 
 
+def set_execution(path: Path, execution: str, history: Path) -> bool:
+    """The protection chosen in the setup window. The version before it is kept, as after every other change."""
+    before = load(path)
+    if before.execution == execution:
+        return False
+    after = WorkflowConfig.model_validate_json(
+        json.dumps({**before.model_dump(mode="json", exclude_unset=True), "execution": execution}))
+    _write(history / f"{digest(before)[:16]}.json", before)
+    _write(path, after)
+    return True
+
+
 def _write(path: Path, config: WorkflowConfig) -> None:
     """Whole or not at all: a reader never finds half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)

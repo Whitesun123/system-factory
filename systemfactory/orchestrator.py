@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -113,6 +113,7 @@ class Orchestrator:
         policy = policy_mod.resolve(policy_mod.Request(
             runtime=runtime, requested=requested, defaults=defaults,
             host_reviewers=tuple(self.settings.reviewers), host_execution=self.settings.execution,
+            isolation=config.execution if config else self.settings.isolation,
             min_reviewers=self.settings.min_reviewers, declared_trust=trust,
             builtin_fixture=self._is_builtin_fixture(registered, body),
             cloud_roles=activation.cloud_roles if activation else frozenset(),
@@ -602,6 +603,7 @@ class Worker:
         self.last_error: str | None = None
         self.last_loop_at: float | None = None
         self.started = False
+        self.may_claim: Callable[[], bool] = lambda: True  # False while something the workflows need is still starting
 
     def run_until_idle(self) -> list[int]:
         """Synchronously process the queue (used by the CLI and tests). Recovers expired leases first, exactly as the
@@ -664,6 +666,9 @@ class Worker:
                 if time.monotonic() >= next_recovery:  # leases of crashed workers in other processes expire too
                     self._recover()
                     next_recovery = time.monotonic() + RECOVERY_INTERVAL_SECONDS
+                if not self.may_claim():
+                    self._stop.wait(0.2)
+                    continue
                 if not self._slots.acquire(timeout=0.5):
                     continue
                 try:

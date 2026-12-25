@@ -265,6 +265,18 @@ The desktop guide named the wrong place for the copy made before a database chan
 
 **Remaining risks.** The cases are few and small. A made-up rule with a real quotation can still block a correct patch. Reviewer B can run into its output limit and end a workflow.
 
+## M9.5 and M9.6 · Fewer programs to start · 2026-12-25 (version 2.0.0b2)
+
+Scope: the desktop program starts and stops Basalt (D109), and offers a protection built into Windows beside Docker (D110). Both are chosen in Setup, where the use and the risk of each protection are explained. Existing setups stay with Docker. The source version and evaluations still need Docker.
+
+**Verification.** On the final code 1,355 Python tests passed, 2 were skipped (POSIX only), 98 page tests and 34 browser tests passed. The rehearsal of the built program, with install, update and removal, holds in all 34 checks.
+
+**With real models.** Docker was made unreachable and three sample bugs were given to the three local models. In the final form, two rounds solved all six workflows, 171 seconds a round; all 126 test runs were locked in by Windows, 0.17 seconds each on average. Before that, one workflow of a round failed: Reviewer B found too little graphics memory. A larger reserve made it worse and three of three failed. Its context is now 16,384 tokens and its reserve 256 MiB ([model selection](docs/v2/MODEL_SELECTION.md)); a nearly full request still leaves 564 MiB free. Who already uses the local models needs both new files from `models/`, or the same two numbers in their own. The measurements of M7.4 were made with 20,480 tokens. Basalt was ready 2.9 seconds after the window opened, and closing during a request took 9.3 seconds and freed the graphics memory.
+
+**Independent review.** Basalt: 14 findings, 2 of them high. Setup window: 9 findings, one critical: choosing an existing data folder could have changed its protection from Docker to the weaker one unnoticed. The window now shows what the folder has, and the backend refuses a change of something the person was not shown. Windows protection: 9 findings, one critical and two high, all shown by experiment. The code being checked could open threads of the process with the hidden check; both now have different identities. Links in a circle could stop the time limit, and temporary files could be hidden from the size limit. Each of these attacks is now a [test](tests/v2/test_appcontainer.py). A second review of the corrections found one medium and four low points, fixed as well.
+
+**Remaining risks.** The Windows protection shares the Windows kernel, and code in it can read Windows' own files. A file that the code closed to everybody ends the run, and nothing more runs with this protection until an administrator has deleted it. It was tried on one computer with Windows 11. On Windows, a process that outlives Basalt's launcher ends with the window, not with the backend.
+
 ## Next action
 
-2026-12-24: the desktop program is released as a pre-release for Windows once the automatic tests of its commit have passed. After that, one small paid request for each cloud provider is open; each needs the owner's key and permission.
+2026-12-25: 2.0.0b2 is released as a pre-release once the automatic tests of its commit have passed, as the owner permitted. After that, one small paid request for each cloud provider is open; each needs the owner's key and permission.

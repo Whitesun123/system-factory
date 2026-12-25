@@ -54,9 +54,8 @@ namespace SystemFactory.Desktop
 
         public void Dispose()
         {
-            if (handle == IntPtr.Zero) return;
-            CloseHandle(handle);
-            handle = IntPtr.Zero;
+            IntPtr mine = Interlocked.Exchange(ref handle, IntPtr.Zero); // two threads may end it
+            if (mine != IntPtr.Zero) CloseHandle(mine);
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -108,6 +107,7 @@ namespace SystemFactory.Desktop
 
         public event Action<string> Ready;
         public event Action<string, string> Failed; // kind, reason
+        public event Action<string, string> Basalt; // state, detail
 
         public Backend(Places places)
         {
@@ -116,7 +116,7 @@ namespace SystemFactory.Desktop
         }
 
         /// <summary>A Python of this program, with a hidden console that its own children share.</summary>
-        public static ProcessStartInfo Command(Places places, string action)
+        public static ProcessStartInfo Command(Places places, string action, string dataFolder = null)
         {
             var info = new ProcessStartInfo(places.Python, "-B -s -m systemfactory desktop " + action)
             {
@@ -124,10 +124,15 @@ namespace SystemFactory.Desktop
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
-            foreach (string name in new[] { "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONINSPECT" })
+            foreach (string name in new[] { "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONINSPECT", "SF_BASALT", "SF_BASALT_CONFIG" })
                 info.EnvironmentVariables.Remove(name);
             info.EnvironmentVariables["PYTHONUTF8"] = "1";
-            if (places.DataFolder != null) info.EnvironmentVariables["SF_DATA_DIR"] = places.DataFolder;
+            if ((dataFolder ?? places.DataFolder) != null) info.EnvironmentVariables["SF_DATA_DIR"] = dataFolder ?? places.DataFolder;
+            if (places.Basalt != null && places.BasaltConfig != null)
+            {
+                info.EnvironmentVariables["SF_BASALT"] = places.Basalt;
+                info.EnvironmentVariables["SF_BASALT_CONFIG"] = places.BasaltConfig;
+            }
             return info;
         }
 
@@ -145,6 +150,7 @@ namespace SystemFactory.Desktop
                 string kind = Json.Text(message, "event");
                 Log(e.Data);
                 if (kind == "ready" && Ready != null) Ready(Json.Text(message, "url"));
+                if (kind == "basalt" && Basalt != null) Basalt(Json.Text(message, "state"), Json.Text(message, "detail"));
                 if (kind == "failed") failure = new[] { Json.Text(message, "kind"), Json.Text(message, "reason") };
             };
             process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { if (e.Data != null) Log(e.Data); };
@@ -153,7 +159,9 @@ namespace SystemFactory.Desktop
                 process.WaitForExit(); // until its last lines were read
                 Log("backend ended with code " + process.ExitCode);
                 reported.Set();
-                if (stopping || Failed == null) return;
+                if (stopping) return;
+                job.Dispose(); // Basalt must not go on without anybody who watches it
+                if (Failed == null) return;
                 if (failure != null) Failed(failure[0], failure[1]);
                 else Failed("ended", "The backend ended unexpectedly (code " + process.ExitCode + ").");
             };
@@ -163,6 +171,13 @@ namespace SystemFactory.Desktop
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             Send("start\n"); // only now: whatever it starts belongs to the job too
+        }
+
+        /// <summary>Another try after Basalt failed.</summary>
+        public void StartBasalt()
+        {
+            try { Send("basalt\n"); }
+            catch (IOException) { } // the backend ended in this moment, and says so itself
         }
 
         private void Send(string line)

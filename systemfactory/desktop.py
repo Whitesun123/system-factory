@@ -1,7 +1,9 @@
 """The backend as the desktop window starts, watches and stops it (`python -m systemfactory desktop ...`).
 
-The window and this process speak in lines. Input: `start` once the window's job object holds this process, and the end
-of the input when the window closes or dies. Output: one JSON object per line: `ready`, `failed` or `stopped`."""
+The window and this process speak in lines. Input: `start` once the window's job object holds this process, `basalt` to
+start the local model server again after a failure, and the end
+of the input when the window closes or dies. Output: one JSON object per line: `ready`, `failed`, `stopped`, or `basalt`
+with the state of the local model server."""
 from __future__ import annotations
 
 import argparse
@@ -13,30 +15,38 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import IO, Any
 
-from . import leftovers, migrations
+from . import companion, leftovers, migrations
+from .appcontainer import AppContainerBackend
 from .config import PROJECT_ROOT, Settings
 from .execution import SANDBOX_IMAGE
+from .v2.config.edit import set_execution
 from .v2.config.load import ConfigError, load
 
-CONFIG_NAME = "system-factory.json"
+CONFIG_NAME, HISTORY = "system-factory.json", "configurations"  # the history is that of the Configuration page
 TEMPLATE = PROJECT_ROOT / "models" / "system-factory.managed.json"
 PORT = 8760  # the usual one, so that the window keeps what it stored for this address
 CHECK_SECONDS = 20
 BUILD_SECONDS = 1800
+_saying = threading.Lock()
 
 
 def add_parser(sub: Any) -> None:
     p = sub.add_parser("desktop", help="used by the desktop window: checks, sandbox image, server, clean-up")
-    p.add_argument("action", choices=["check", "build-image", "serve", "clean"])
+    p.add_argument("action", choices=["check", "build-image", "serve", "clean", "protect"])
+    p.add_argument("protection", nargs="?", choices=["docker", "appcontainer"], help="for protect: what locks in model-written code")
+    p.add_argument("--seen", choices=["none", "docker", "appcontainer"], help="for protect: what the person was shown as stored")
 
 
 def run(settings: Settings, args: argparse.Namespace) -> int:
     if args.action == "check":
-        print(json.dumps({"checks": checks()}))
+        print(json.dumps({"checks": checks(), "protection": protection(settings.data_dir)}))
         return 0
+    if args.action == "protect":
+        return protect(settings, args.protection or "docker", args.seen)
     if args.action == "build-image":
         return build_image()
     if args.action == "clean":
@@ -57,6 +67,35 @@ def prepare(data_dir: Path) -> Path:
     return path
 
 
+def protection(data_dir: Path) -> str | None:
+    """What is chosen now, or None when nothing was: before the first start, or when the file cannot be read."""
+    path = data_dir / CONFIG_NAME
+    try:
+        return load(path).execution if path.exists() else None
+    except ConfigError:
+        return None
+
+
+def protect(settings: Settings, choice: str, seen: str | None = None) -> int:
+    """Stores the choice of the setup window. The one built into Windows is tried out first. A folder whose stored choice is
+    not the one the person was shown is left as it is: nobody may lose the stronger protection without noticing."""
+    try:
+        stored = protection(settings.data_dir) or "none"
+        if seen is not None and seen != stored:
+            raise OSError(f"This data folder already has a protection: {stored}. Press Check again, then choose.")
+        if choice == "appcontainer":
+            ok, why = AppContainerBackend(settings.data_dir / "sandbox").available()
+            if not ok:
+                raise OSError(why)
+        path = prepare(settings.data_dir)
+        set_execution(path, choice, settings.data_dir / HISTORY)
+    except (ConfigError, OSError) as e:
+        print(json.dumps({"problem": str(e)}))
+        return 1
+    print(json.dumps({"problem": ""}))
+    return 0
+
+
 def checks() -> list[dict[str, Any]]:
     """What this machine offers. Starts and installs nothing."""
     git, docker = shutil.which("git"), shutil.which(os.environ.get("SF_DOCKER", "docker"))
@@ -68,7 +107,7 @@ def checks() -> list[dict[str, Any]]:
                purpose="Every change is made in a separate Git worktree."),
         _check("docker", "Docker", engine,
                "Docker is installed but not running." if docker else "Docker was not found.",
-               purpose="Code written by a model runs only inside a container. Without Docker, only simulated workflows run."),
+               purpose="Runs the separate Linux system in which the code is locked in."),
         _check("sandbox", "Sandbox image", image and "built", "The image is not built yet." if engine else "Needs Docker first.",
                purpose="The container image in which code and tests run. Building it downloads Python from Docker Hub.")]
 
@@ -106,7 +145,7 @@ def serve(settings: Settings) -> int:
         removed = leftovers.clean()
         if removed:
             print(f"removed containers of an ended process: {', '.join(removed)}", file=sys.stderr)
-        clean = _serve(settings, config, config_path, window)
+        clean = _serve(replace(settings, isolation=config.execution), config, config_path, window)
     except migrations.SchemaTooNew as e:
         return _failed("newer-data", e)
     except (migrations.MigrationError, sqlite3.Error) as e:
@@ -137,13 +176,25 @@ def _serve(settings: Settings, config: Any, config_path: Path, window: IO[str]) 
 
     server = Server(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=3))
 
+    basalt = companion.chosen(config, settings.data_dir, _say)
+    if basalt:  # a workflow left in the queue would otherwise use up its attempts before Basalt answers
+        app.state.worker.may_claim = basalt.settled.is_set
+
     def follow_window() -> None:
-        window.read()  # until the window closes it, or ends
+        for line in window:  # until the window closes it, or ends
+            if line.strip() == "basalt" and basalt:
+                basalt.start()  # the person asked for another try
         close_streams(app)
         server.should_exit = True
 
     threading.Thread(target=follow_window, name="sf-window", daemon=True).start()
-    server.run(sockets=[listener])
+    if basalt:
+        basalt.start()
+    try:
+        server.run(sockets=[listener])
+    finally:
+        if basalt and not app.state.worker.active:  # a step that still runs needs it; then the window's job object ends both
+            basalt.stop()
     return server.started and not app.state.worker.active
 
 
@@ -178,4 +229,5 @@ def _failed(kind: str, e: Exception) -> int:
 
 
 def _say(event: dict[str, Any]) -> None:
-    print(json.dumps(event), flush=True)
+    with _saying:  # one line at a time, whichever thread speaks
+        print(json.dumps(event), flush=True)

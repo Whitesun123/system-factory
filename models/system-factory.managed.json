@@ -49,7 +49,7 @@
       "primary": {
         "provider_id": "basalt",
         "model_id": "gemma-12b-reviewer",
-        "context_limit": 20480,
+        "context_limit": 16384,
         "max_output_tokens": 4096,
         "min_bytes_per_token": 2.0,
         "load_ram_mib": 4050,

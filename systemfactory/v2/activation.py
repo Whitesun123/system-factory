@@ -44,7 +44,7 @@ def activate(config: WorkflowConfig, environ: Mapping[str, str]) -> Activation:
     models = {a.role: a.primary.model_id for a in config.assignments if a.role in WORK_ROLES}
     return Activation(RUNTIME, {
         "runtime": RUNTIME, "coder": CODER, "reviewers": list(REVIEWERS), "allow_simulated_reviewers": False,
-        "execution": "docker", "require_isolation": True, "models": models,
+        "execution": config.execution, "require_isolation": True, "models": models,
         "coder_max_turns": config.limits.max_coder_turns, "v2": record}, budget, _inactive(config),
         tuple(f"{a.role}:{a.primary.model_id}" for a in config.assignments if a.role in ("planner", "qa")),
         frozenset(a.role for a in config.assignments if a.primary.provider_id in cloud))

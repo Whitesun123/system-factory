@@ -10,7 +10,7 @@ import type { Decision, Iteration, Review, Run, Span } from "../types";
 import { DiffView, type Mark } from "./Diff";
 import { FindingView, stateName, useSpot, type Shown } from "./Finding";
 
-const BACKENDS: Record<string, string> = { docker: "Code runs in a container", local: "Code runs as a process on this computer", auto: "Code runs in a container if Docker is available, else as a process on this computer" };
+const BACKENDS: Record<string, string> = { docker: "Code runs in a container", appcontainer: "Code runs locked in by Windows", local: "Code runs as a process on this computer", auto: "Code runs in a container if Docker is available, else as a process on this computer" };
 const PREPARATION = ["triage", "requirements", "planner", "workspace", "reproduce"];
 
 export function RunThread({ run, task = true }: { run: Run; task?: boolean }) {
